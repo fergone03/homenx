@@ -303,9 +303,15 @@ private:
         std::vector<std::uint8_t> rgba;
         int w = 0, h = 0;
     };
-    std::unique_ptr<nxui::Texture> m_wallTex;
+    std::unique_ptr<nxui::Texture> m_wallTex, m_wallPrevTex;
     std::future<Pixels> m_wallJob;
+    std::vector<std::string> m_wallPlaylist;
+    int m_wallIndex = -1;
+    float m_wallFade = 1.f, m_wallNextIn = 0.f;
     void loadWallpaper();
+    std::unique_ptr<nxui::Texture> m_usersBgTex, m_settingsBgTex;
+    std::future<Pixels> m_usersBgJob, m_settingsBgJob;
+    void loadExtraBackgrounds();
     void openWallpapers(bool lockScreen = false); // lockScreen: the lock screen's picture instead
     static Pixels pictureFrom(const std::vector<std::uint8_t>& data, int maxW);
     static Pixels readPicture(const std::string& path, int maxW);

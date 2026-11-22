@@ -719,6 +719,7 @@ bool CardsActivity::onCreate() {
 
     m_unread = notifications::unreadCount();
     m_key = steamGridDbKey();
+    loadExtraBackgrounds();
     loadWallpaper();
     startStep("wallpaper asked for");
 
@@ -901,6 +902,8 @@ void CardsActivity::onDestroy() {
     if (m_avatarJob.valid()) m_avatarJob.wait();
     if (m_wallJob.valid()) m_wallJob.wait();
     if (m_lockJob.valid()) m_lockJob.wait();
+    if (m_usersBgJob.valid()) m_usersBgJob.wait();
+    if (m_settingsBgJob.valid()) m_settingsBgJob.wait();
     if (m_storageJob.valid()) m_storageJob.wait();
     if (m_storageReadJob.valid()) m_storageReadJob.wait();
     if (m_statsJob.valid()) m_statsJob.wait();
@@ -970,7 +973,7 @@ void CardsActivity::pictureArrived() {
 bool CardsActivity::wantsFullRate() const {
     if (m_leaving || m_returnTex || m_moving || m_dragging || m_musicVolDrag) return true;
     if (m_wakeStart && m_wakePresentedFrames < 3) return true; // (LockFramePresented counts real frames)
-    for (float v : {m_intro, m_pageIn, m_detailIn, m_sheen, m_menuIn, m_taskIn, m_logIn, m_pressT, m_bgFade,
+    for (float v : {m_intro, m_pageIn, m_detailIn, m_sheen, m_menuIn, m_taskIn, m_logIn, m_pressT, m_bgFade, m_wallFade,
                     m_sheetIn, m_sheetRowsIn, m_quickIn, m_powerIn, m_dotsIn, m_optIn, m_pickIn, m_musicIn,
                     m_quickListIn})
         if (v < 1.f) return true;
@@ -995,7 +998,7 @@ bool CardsActivity::wantsFullRate() const {
 // Deep idle (only drawn on request, the decorations still) is not for what
 // changes by itself without saying so: a countdown, a scan, a transfer.
 bool CardsActivity::supportsDeepIdle() const {
-    if (m_btScanning || m_storageJob.valid() || m_sdTestJob.valid() || m_mtp.on()) return false;
+    if (m_btScanning || m_storageJob.valid() || m_sdTestJob.valid() || m_mtp.on() || m_wallPlaylist.size() >= 2) return false;
 #ifdef SWITCHU_MENU
     if (m_update.load() == static_cast<int>(Update::Installing)) return false; // HomeNX's update: its bar
     if (m_pairing) return false;
@@ -3174,10 +3177,14 @@ void CardsActivity::renameCard(const Game& g) {
 
 // Settings > Look > Background: one picture behind everything, read on a thread.
 void CardsActivity::loadWallpaper() {
-    const std::string path = m_settings.wallpaper;
+    const std::string path = (m_wallIndex >= 0 && static_cast<size_t>(m_wallIndex) < m_wallPlaylist.size())
+                                 ? m_wallPlaylist[(size_t)m_wallIndex]
+                                 : m_settings.wallpaper;
     if (path.empty()) {
-        if (m_wallTex) app().gpu().waitIdle(); // it may still be drawing
+        if (m_wallTex || m_wallPrevTex) app().gpu().waitIdle(); // it may still be drawing
         m_wallTex.reset();
+        m_wallPrevTex.reset();
+        m_wallFade = 1.f;
         return;
     }
     if (m_wallJob.valid()) m_wallJob.wait();
@@ -3185,6 +3192,49 @@ void CardsActivity::loadWallpaper() {
         offScreenCore();
         return readPicture(path, 1280);
     });
+}
+
+void CardsActivity::loadExtraBackgrounds() {
+    auto start = [](const char* path, std::future<Pixels>& job) {
+        std::error_code ec;
+        if (!std::filesystem::is_regular_file(path, ec) || ec) return;
+        if (job.valid()) job.wait();
+        const std::string p(path);
+        job = std::async(std::launch::async, [p]() {
+            offScreenCore();
+            return readPicture(p, 1280);
+        });
+    };
+    start("sdmc:/config/CardsNX/backgrounds/users_bg.jpg", m_usersBgJob);
+    start("sdmc:/config/CardsNX/backgrounds/settings_bg.jpg", m_settingsBgJob);
+
+    m_wallPlaylist.clear();
+    m_wallIndex = -1;
+    m_wallNextIn = 0.f;
+    if (m_settings.wallpaper.empty()) return;
+    std::ifstream in("sdmc:/config/CardsNX/home_wallpapers.txt");
+    if (!in) return;
+    std::string line;
+    bool includesCurrent = false;
+    while (std::getline(in, line)) {
+        while (!line.empty() && (line.back() == '\r' || line.back() == '\n' || line.back() == ' ' || line.back() == '\t'))
+            line.pop_back();
+        size_t s = 0;
+        while (s < line.size() && (line[s] == ' ' || line[s] == '\t')) ++s;
+        if (s > 0) line.erase(0, s);
+        if (line.empty() || line[0] == '#') continue;
+        std::error_code ec;
+        if (!std::filesystem::is_regular_file(line, ec) || ec) continue;
+        if (line == m_settings.wallpaper) includesCurrent = true;
+        m_wallPlaylist.push_back(std::move(line));
+    }
+    if (m_wallPlaylist.size() >= 2 && includesCurrent) {
+        const std::uint64_t t = armGetSystemTick();
+        m_wallIndex = static_cast<int>((t ^ (t >> 17)) % m_wallPlaylist.size());
+        m_wallNextIn = 35.f + static_cast<float>((t >> 7) % 31u);
+    } else {
+        m_wallPlaylist.clear();
+    }
 }
 
 // A picture of the user's, decoded and at most maxW wide. (Never copied at full size first: a
@@ -3403,6 +3453,9 @@ void CardsActivity::chooseWallpaper(const std::string& path, bool lockScreen) {
     if (!lockScreen) {
         m_settings.wallpaper = path;
         m_settings.save();
+        m_wallPlaylist.clear();
+        m_wallIndex = -1;
+        m_wallNextIn = 0.f;
         loadWallpaper();
         return;
     }
@@ -3831,8 +3884,10 @@ void CardsActivity::openEditMedia(const Game& g) {
     items.back().glyph = "copy";
     items.push_back(action("Title picture", [this, g]() { openTitlePicker(g); }));
     items.back().glyph = "tag";
-    items.push_back(action("Background picture", [this, g]() { openTitlePicker(g, false, {}, true); }));
-    items.back().glyph = "sun";
+    if (m_settings.wallpaper.empty() || m_settings.lockGameBanner) {
+        items.push_back(action("Background picture", [this, g]() { openTitlePicker(g, false, {}, true); }));
+        items.back().glyph = "sun";
+    }
     items.push_back(action("Download new pictures", [this, id]() {
         forgetArt(id);
         auto it = m_art.find(id);
@@ -8559,14 +8614,44 @@ void CardsActivity::onUpdate(float dt) {
     if (m_listJob.valid() && !m_moving && !m_leaving
         && m_listJob.wait_for(std::chrono::seconds(0)) == std::future_status::ready)
         takeLists(m_listJob.get());
+    if (m_wallFade < 1.f) {
+        m_wallFade = std::min(1.f, m_wallFade + (m_settings.motion ? dt / 1.8f : 1.f));
+        if (m_wallFade >= 1.f && m_wallPrevTex) {
+            app().gpu().waitIdle();
+            m_wallPrevTex.reset();
+        }
+    }
+    if (m_wallPlaylist.size() >= 2 && !m_wallJob.valid() && !m_leaving && !m_locked) {
+        m_wallNextIn -= dt;
+        if (m_wallNextIn <= 0.f) {
+            const std::uint64_t t = armGetSystemTick();
+            if (m_wallPlaylist.size() == 2) {
+                m_wallIndex = (m_wallIndex == 0) ? 1 : 0;
+            } else {
+                int next = static_cast<int>((t ^ (t >> 13)) % (m_wallPlaylist.size() - 1));
+                if (next >= m_wallIndex) ++next;
+                m_wallIndex = next;
+            }
+            m_wallNextIn = 35.f + static_cast<float>((t >> 7) % 31u);
+            loadWallpaper();
+        }
+    }
     if (m_wallJob.valid() && m_wallJob.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
         Pixels px = m_wallJob.get();
-        if (m_wallTex) app().gpu().waitIdle(); // the old one may still be drawing
+        const bool hadTex = m_wallTex && m_wallTex->valid();
+        if (m_wallPrevTex) app().gpu().waitIdle();
+        if (hadTex && !px.rgba.empty() && m_settings.motion) {
+            m_wallPrevTex = std::move(m_wallTex);
+        } else {
+            if (m_wallTex) app().gpu().waitIdle(); // the old one may still be drawing
+            m_wallPrevTex.reset();
+        }
         m_wallTex.reset();
         if (!px.rgba.empty()) {
             auto tex = std::make_unique<nxui::Texture>();
             if (tex->loadFromPixels(app().gpu(), app().renderer(), px.rgba.data(), px.w, px.h)) m_wallTex = std::move(tex);
         }
+        m_wallFade = (m_wallPrevTex && m_wallPrevTex->valid() && m_wallTex && m_wallTex->valid()) ? 0.f : 1.f;
         pictureArrived(); // (or gone: drawn either way)
         if (!m_wallTex && !m_settings.wallpaper.empty()) say("That picture couldn't be read.");
     }
@@ -8581,6 +8666,20 @@ void CardsActivity::onUpdate(float dt) {
         pictureArrived();
         if (!m_lockTex && !m_lockPicture.empty()) say("The lock screen picture couldn't be read.");
     }
+    auto takeExtraBg = [this](std::future<Pixels>& job, std::unique_ptr<nxui::Texture>& dst) {
+        if (job.valid() && job.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+            Pixels px = job.get();
+            if (dst) app().gpu().waitIdle();
+            dst.reset();
+            if (!px.rgba.empty()) {
+                auto tex = std::make_unique<nxui::Texture>();
+                if (tex->loadFromPixels(app().gpu(), app().renderer(), px.rgba.data(), px.w, px.h)) dst = std::move(tex);
+            }
+            pictureArrived();
+        }
+    };
+    takeExtraBg(m_usersBgJob, m_usersBgTex);
+    takeExtraBg(m_settingsBgJob, m_settingsBgTex);
     // Installed or downloaded meanwhile (an eShop download, an installer)? The background
     // service says so, but not always: the count of installed titles every 30 s while
     // nothing's being pressed. The .nro files only in the first look, after USB file
@@ -9421,7 +9520,9 @@ void CardsActivity::drawBackground(nxui::Renderer& r) {
     const float panX = motion ? 0.25f * std::sin(m_decoTime * 0.07f) : 0.f;
     const float panY = motion ? 0.2f * std::cos(m_decoTime * 0.05f) : 0.f;
     if (m_wallTex && m_wallTex->valid()) { // Settings > Look > Background: one picture for everything
-        drawCover(r, m_wallTex.get(), screen, 0.f, kWhite, 0.f, 0.f, zoom, panX, panY);
+        if (m_wallFade < 1.f && m_wallPrevTex && m_wallPrevTex->valid())
+            drawCover(r, m_wallPrevTex.get(), screen, 0.f, kWhite, 0.f, 0.f, zoom, panX, panY);
+        drawCover(r, m_wallTex.get(), screen, 0.f, kWhite.withAlpha(easeOut(m_wallFade)), 0.f, 0.f, zoom, panX, panY);
     } else {
         if (m_bgFade < 1.f)
             if (const nxui::Texture* prev = bgOf(m_bgPrevId)) drawCover(r, prev, screen, 0.f, kWhite, 0.f, 0.f, zoom, panX, panY);
@@ -10181,15 +10282,22 @@ void CardsActivity::drawPopup(nxui::Renderer& r) {
         return;
     }
     if (m_menu.empty()) return;
-    r.drawRect({0.f, 0.f, 1280.f, 720.f}, nxui::Color(0.f, 0.f, 0.f, 0.42f * a));
     if (m_menuUsers) {
+        const bool hasBg = m_usersBgTex && m_usersBgTex->valid();
+        if (hasBg) {
+            drawCover(r, m_usersBgTex.get(), {0.f, 0.f, 1280.f, 720.f}, 0.f, kWhite.withAlpha(a));
+            r.drawRect({0.f, 0.f, 1280.f, 720.f}, nxui::Color(0.f, 0.f, 0.f, 0.28f * a));
+        } else {
+            r.drawRect({0.f, 0.f, 1280.f, 720.f}, nxui::Color(0.f, 0.f, 0.f, 0.42f * a));
+        }
         nxui::Rect base;
         float cardW, cardH, gap, x0, cardY;
         userPickerLayout(m_menu.size(), base, cardW, cardH, gap, x0, cardY);
         const float z = 0.94f + 0.06f * a;
         const nxui::Rect box = scaled(base, z);
         r.drawRoundedRect({box.x - 4.f, box.y + 12.f, box.width + 8.f, box.height + 4.f}, nxui::Color(0.f, 0.f, 0.f, 0.3f * a), 32.f);
-        frost(r, box, 28.f, nxui::Color(0.10f, 0.11f, 0.15f, 0.85f * a));
+        if (hasBg) r.drawRoundedRect(box, nxui::Color(0.08f, 0.09f, 0.13f, 0.72f * a), 28.f);
+        else frost(r, box, 28.f, nxui::Color(0.10f, 0.11f, 0.15f, 0.85f * a));
         r.drawRoundedRectOutline(box, nxui::Color(1.f, 1.f, 1.f, 0.14f * a), 28.f, 1.5f);
         r.drawGradientRect({box.x + 2.f, box.y + 2.f, box.width - 4.f, 60.f}, nxui::Color(1.f, 1.f, 1.f, 0.06f * a),
                            nxui::Color(1.f, 1.f, 1.f, 0.f));
@@ -10218,6 +10326,7 @@ void CardsActivity::drawPopup(nxui::Renderer& r) {
         drawHints(r, box.x + box.width - 24.f, box.y + box.height - 24.f, {{"A", "Play"}, {"B", "Cancel"}}, a);
         return;
     }
+    r.drawRect({0.f, 0.f, 1280.f, 720.f}, nxui::Color(0.f, 0.f, 0.f, 0.42f * a));
     nxui::Rect base;
     float rowH = 56.f;
     popupGeometry(m_menu.size(), base, rowH);
@@ -10414,9 +10523,16 @@ void CardsActivity::drawQuick(nxui::Renderer& r) {
 void CardsActivity::drawSheet(nxui::Renderer& r) {
     if (!m_sheetOpen || m_sheet.empty()) return;
     const float a = easeOut(m_sheetIn);
-    r.drawRect({0.f, 0.f, 1280.f, 720.f}, nxui::Color(0.f, 0.f, 0.f, 0.45f * a));
+    const bool hasBg = m_settingsBgTex && m_settingsBgTex->valid();
+    if (hasBg) {
+        drawCover(r, m_settingsBgTex.get(), {0.f, 0.f, 1280.f, 720.f}, 0.f, kWhite.withAlpha(a));
+        r.drawRect({0.f, 0.f, 1280.f, 720.f}, nxui::Color(0.f, 0.f, 0.f, 0.25f * a));
+    } else {
+        r.drawRect({0.f, 0.f, 1280.f, 720.f}, nxui::Color(0.f, 0.f, 0.f, 0.45f * a));
+    }
     const nxui::Rect sheet = scaled(kSheet, 0.95f + 0.05f * a);
-    frost(r, sheet, 34.f, nxui::Color(0.08f, 0.09f, 0.13f, 0.86f * a));
+    if (hasBg) r.drawRoundedRect(sheet, nxui::Color(0.04f, 0.06f, 0.08f, 0.56f * a), 34.f);
+    else frost(r, sheet, 34.f, nxui::Color(0.08f, 0.09f, 0.13f, 0.86f * a));
     r.drawRoundedRectOutline(sheet, nxui::Color(1.f, 1.f, 1.f, 0.16f * a), 34.f, 1.5f);
     r.drawGradientRect({sheet.x + 2.f, sheet.y + 2.f, sheet.width - 4.f, 80.f}, nxui::Color(1.f, 1.f, 1.f, 0.05f * a),
                        nxui::Color(1.f, 1.f, 1.f, 0.f));
