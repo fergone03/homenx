@@ -65,6 +65,9 @@ public:
     /// Entering (true) or leaving (false) the deep idle tier.
     virtual void onIdleDeep(bool /*deep*/) {}
 
+    /// True while a lock screen is blocking normal interaction.
+    virtual bool isLocked() const { return false; }
+
     /// Access the parent Application (set by Application::setActivity).
     Application& app() { return *m_app; }
     const Application& app() const { return *m_app; }

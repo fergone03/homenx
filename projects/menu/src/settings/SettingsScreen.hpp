@@ -40,6 +40,7 @@ public:
     void onSteamGridDbApiKeyRequest(VoidCb cb) { m_steamGridDbApiKeyCb = std::move(cb); }
     void onSteamGridDbScrapeRequest(VoidCb cb) { m_steamGridDbScrapeCb = std::move(cb); }
     void onControllerPairing(VoidCb cb) { m_controllerPairingCb = std::move(cb); }
+    void onControllerQuickPair(VoidCb cb) { m_controllerQuickPairCb = std::move(cb); }
     void onControllerRemapping(VoidCb cb) { m_controllerRemappingCb = std::move(cb); }
     void onControllerTest(VoidCb cb) { m_controllerTestCb = std::move(cb); }
     void onFindControllers(VoidCb cb) { m_findControllersCb = std::move(cb); }
@@ -50,6 +51,7 @@ public:
     void onCustomButtonIcon(VoidCb cb) { m_customIconCb = std::move(cb); }
     void onNextendoApp(VoidCb cb) { m_nextendoAppCb = std::move(cb); }
     void onHomePages(VoidCb cb) { m_homePagesCb = std::move(cb); }
+    void onCustomPages(VoidCb cb) { m_customPagesCb = std::move(cb); }
     void onDiagnostics(VoidCb cb) { m_diagnosticsCb = std::move(cb); }
     void onLockPassword(VoidCb cb) { m_lockPasswordCb = std::move(cb); }
     void onLockPasswordOff(VoidCb cb) { m_lockPasswordOffCb = std::move(cb); }
@@ -155,6 +157,7 @@ private:
     VoidCb m_steamGridDbApiKeyCb;
     VoidCb m_steamGridDbScrapeCb;
     VoidCb m_controllerPairingCb;
+    VoidCb m_controllerQuickPairCb;
     VoidCb m_controllerRemappingCb;
     VoidCb m_controllerTestCb;
     VoidCb m_findControllersCb;
@@ -165,6 +168,7 @@ private:
     VoidCb m_customIconCb;
     VoidCb m_nextendoAppCb;
     VoidCb m_homePagesCb;
+    VoidCb m_customPagesCb;
     VoidCb m_diagnosticsCb;
     VoidCb m_lockPasswordCb, m_lockPasswordOffCb, m_rescanCb;
     VoidCb m_lockPictureCb;

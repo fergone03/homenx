@@ -79,6 +79,67 @@ bool GpuDevice::initialize() {
     return true;
 }
 
+bool GpuDevice::resizeFramebuffer(int w, int h) {
+    if (w <= 0 || h <= 0) return false;
+    if (w == m_fbW && h == m_fbH) return true;
+    if (!m_dev || !m_queue) return false;
+
+    if (m_uploadBatchActive)
+        endTextureUploadBatch();
+    waitForTextureUploads();
+    if (m_readInFlight) {
+        m_readFence.wait();
+        m_readInFlight = false;
+    }
+    m_queue.waitIdle();
+
+    // Destroying the deko3d swapchain calls nwindowReleaseBuffers(), allowing nwindowSetDimensions().
+    m_swapchain = {};
+    m_fbPool = {};
+    m_dsPool = {};
+    m_slot = -1;
+
+    NWindow* win = nwindowGetDefault();
+    int targetW = w;
+    int targetH = h;
+    Result rc = nwindowSetDimensions(win, static_cast<u32>(targetW), static_cast<u32>(targetH));
+    if (R_FAILED(rc)) {
+        logGpu("[GpuDevice] nwindowSetDimensions(%dx%d) failed: 0x%X (fallback %dx%d)",
+               targetW, targetH, rc, FB_WIDTH, FB_HEIGHT);
+        targetW = FB_WIDTH;
+        targetH = FB_HEIGHT;
+        nwindowSetDimensions(win, static_cast<u32>(targetW), static_cast<u32>(targetH));
+    }
+
+    m_fbW = targetW;
+    m_fbH = targetH;
+    s_fbW = targetW;
+    s_fbH = targetH;
+    createFramebuffers();
+    createDepthStencil();
+
+    if (!m_fbPool.block || !m_dsPool.block) {
+        logGpu("[GpuDevice] framebuffer alloc %dx%d failed; fallback %dx%d",
+               targetW, targetH, FB_WIDTH, FB_HEIGHT);
+        m_fbPool = {};
+        m_dsPool = {};
+        m_fbW = FB_WIDTH;
+        m_fbH = FB_HEIGHT;
+        s_fbW = FB_WIDTH;
+        s_fbH = FB_HEIGHT;
+        nwindowSetDimensions(win, static_cast<u32>(FB_WIDTH), static_cast<u32>(FB_HEIGHT));
+        createFramebuffers();
+        createDepthStencil();
+    }
+
+    std::array<DkImage const*, NUM_FB> fbArray;
+    for (int i = 0; i < NUM_FB; ++i) fbArray[i] = &m_fbImages[i];
+    nwindowSetCrop(win, 0, 0, 0, 0);
+    m_swapchain = dk::SwapchainMaker{m_dev, win, fbArray}.create();
+    logGpu("[GpuDevice] resized framebuffer to %dx%d", m_fbW, m_fbH);
+    return m_fbW == w && m_fbH == h && (bool)m_swapchain;
+}
+
 void GpuDevice::createFramebuffers() {
     dk::ImageLayout fbLayout;
     dk::ImageLayoutMaker{m_dev}

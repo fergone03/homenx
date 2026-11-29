@@ -188,7 +188,8 @@ const nlohmann::json* chooseImage(const nlohmann::json& images, bool portrait) {
         if (query != std::string::npos) lowerUrl.resize(query);
         const bool supported = lowerUrl.ends_with(".png")
                             || lowerUrl.ends_with(".jpg")
-                            || lowerUrl.ends_with(".jpeg");
+                            || lowerUrl.ends_with(".jpeg")
+                            || lowerUrl.ends_with(".ico");
         if (!supported) continue;
         const int w = image.value("width", 0);
         const int h = image.value("height", 0);
@@ -216,7 +217,8 @@ std::vector<const nlohmann::json*> rankedImages(const nlohmann::json& images,
                        [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
         const std::size_t query = url.find('?');
         if (query != std::string::npos) url.resize(query);
-        if (!url.ends_with(".png") && !url.ends_with(".jpg") && !url.ends_with(".jpeg"))
+        if (!url.ends_with(".png") && !url.ends_with(".jpg")
+            && !url.ends_with(".jpeg") && !url.ends_with(".ico"))
             continue;
         if (requireLandscape && image.value("width", 0) < image.value("height", 0))
             continue;
@@ -298,7 +300,10 @@ bool probeGameHasArtwork(const std::string& apiKey, long long gameId,
                         + std::to_string(gameId) + "?nsfw=false&humor=false";
         if (kind != SteamGridDbManager::ArtworkKind::Icon) url += "&types=static";
         url += kind == SteamGridDbManager::ArtworkKind::Hero
-            ? "&mimes=image/png,image/jpeg" : "&mimes=image/png";
+            ? "&mimes=image/png,image/jpeg"
+            : kind == SteamGridDbManager::ArtworkKind::Icon
+                ? "&mimes=image/png,image/vnd.microsoft.icon"
+                : "&mimes=image/png";
         const auto images = apiData(url, headers);
         const auto ranked = rankedImages(
             images, kind == SteamGridDbManager::ArtworkKind::Hero);
@@ -454,7 +459,10 @@ SteamGridDbManager::BrowseResult SteamGridDbManager::browseGame(
                         + std::to_string(gameId) + "?nsfw=false&humor=false";
         if (kind != ArtworkKind::Icon) url += "&types=static";
         url += kind == ArtworkKind::Hero
-            ? "&mimes=image/png,image/jpeg" : "&mimes=image/png";
+            ? "&mimes=image/png,image/jpeg"
+            : kind == ArtworkKind::Icon
+                ? "&mimes=image/png,image/vnd.microsoft.icon"
+                : "&mimes=image/png";
         const auto images = apiData(url, headers);
         const auto ranked = rankedImages(images, kind == ArtworkKind::Hero);
         constexpr std::size_t kMaxCandidates = 18;
@@ -734,8 +742,9 @@ void SteamGridDbManager::selectNext(std::string apiKey, std::uint64_t titleId,
                         + "?nsfw=false&humor=false";
         if (kind != ArtworkKind::Icon)
             url += "&types=static";
-        url += kind == ArtworkKind::Logo || kind == ArtworkKind::Icon
-            ? "&mimes=image/png" : "&mimes=image/png,image/jpeg";
+        url += kind == ArtworkKind::Icon
+            ? "&mimes=image/png,image/vnd.microsoft.icon"
+            : kind == ArtworkKind::Logo ? "&mimes=image/png" : "&mimes=image/png,image/jpeg";
         const auto images = apiData(url, headers);
         const auto ranked = rankedImages(images, kind == ArtworkKind::Hero);
         selectionCount = static_cast<int>(ranked.size());

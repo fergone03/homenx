@@ -435,8 +435,13 @@ void WiiUMenuApp::createSettings() {
         startSteamGridDbScrape();
     });
 #ifdef SWITCHU_MENU
-    // HomeNX's own pairing instead of Nintendo's Change Grip/Order screen.
-    m_settings->onControllerPairing([this]() { pairController(); });
+    // Official Nintendo Switch Change Grip/Order + Add Controllers screen, plus HomeNX quick SYNC.
+    m_settings->onControllerPairing([this]() {
+        if (m_settings) m_settings->hide();
+        m_navigator.resetToHome();
+        leaveThen([this]() { m_launcher.launchControllerPairing(); });
+    });
+    m_settings->onControllerQuickPair([this]() { pairController(); });
     m_settings->onControllerRemapping([this]() {
         if (m_settings) m_settings->hide();
         m_navigator.resetToHome();
@@ -453,6 +458,7 @@ void WiiUMenuApp::createSettings() {
         };
     };
     m_settings->onControllerPairing(blocking(&AppletLauncher::launchControllerPairing));
+    m_settings->onControllerQuickPair([this]() { pairController(); });
     m_settings->onControllerRemapping(blocking(&AppletLauncher::launchControllerRemapping));
 #endif
     m_settings->onFindControllers([this]() { m_launcher.findControllers(); });
@@ -486,6 +492,7 @@ void WiiUMenuApp::createSettings() {
     m_settings->onCustomButtonIcon([this]() { openCustomButtonIconPicker(); });
     m_settings->onNextendoApp([this]() { openNextendoAppPicker(); });
     m_settings->onHomePages([this]() { openHomePagesPicker(); });
+    m_settings->onCustomPages([this]() { openCardsPagesManager(m_settings ? m_settings.get() : nullptr); });
     m_settings->onDiagnostics([this]() { showDiagnostics(); });
     m_settings->onFontsChange([this]() { m_fontsChanged = true; });
     m_settings->onPointerModeChange([this](int mode) {
@@ -500,8 +507,10 @@ void WiiUMenuApp::createSettings() {
     m_settings->onRescanApps([this]() {
         refreshAppList();
         if (!m_dialog) return;
-        m_dialog->show("Look for new software", "Done: everything installed is on HOME now.",
-                       {{nxui::I18n::instance().tr("button.ok", "OK"), [] {}, true}}, 0, {});
+        auto& i18n = nxui::I18n::instance();
+        m_dialog->show(i18n.tr("settings.homenx.rescan", "Look for new software"),
+                       i18n.tr("settings.homenx.rescan_done", "Done: everything installed is on HOME now."),
+                       {{i18n.tr("button.ok", "OK"), [] {}, true}}, 0, {});
         focusManager().setFocus(m_dialog.get());
     });
 #endif
@@ -509,8 +518,11 @@ void WiiUMenuApp::createSettings() {
         const bool had = switchu::lockpw::isSet();
         switchu::lockpw::save(std::string());
         if (!m_dialog) return;
-        m_dialog->show("Lock screen password", had ? "The lock screen has no password now." : "There's no password.",
-                       {{nxui::I18n::instance().tr("button.ok", "OK"), [] {}, true}}, 0, {});
+        auto& i18n = nxui::I18n::instance();
+        m_dialog->show(i18n.tr("settings.homenx.lock_pw", "Lock screen password"),
+                       had ? i18n.tr("settings.homenx.lock_pw_removed", "The lock screen has no password now.")
+                           : i18n.tr("settings.homenx.lock_pw_none", "There's no password."),
+                       {{i18n.tr("button.ok", "OK"), [] {}, true}}, 0, {});
         focusManager().setFocus(m_dialog.get());
     });
     m_settings->onReturnTimings([this]() { openReturnTimings(); });
@@ -1862,7 +1874,7 @@ void WiiUMenuApp::openLockPicturePicker() {
     const size_t own = pictures.size();
     for (std::string& shot : switchu::lockpicture::newestScreenshots(8)) pictures.push_back(std::move(shot));
     const std::string hint = i18n.tr("custom.choose_hint", "Press A to choose");
-    const std::string inUse = "  (in use)";
+    const std::string inUse = "  (" + i18n.tr("lock.in_use", "in use") + ")";
     std::vector<ListDetailScreen::Entry> entries;
     ListDetailScreen::Entry plain;
     plain.title = i18n.tr("lock.picture_default", "HomeNX's own");
@@ -1919,7 +1931,7 @@ void WiiUMenuApp::openCustomButtonIconPicker() {
     for (const auto& file : std::filesystem::directory_iterator(dir, ec)) {
         std::string ext = file.path().extension().string();
         std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return std::tolower(c); });
-        if (ext != ".png" && ext != ".jpg" && ext != ".jpeg") continue;
+        if (ext != ".png" && ext != ".jpg" && ext != ".jpeg" && ext != ".ico") continue;
         const std::string path = file.path().string();
         ListDetailScreen::Entry e;
         e.listName = (path == m_config.customButtonIcon ? "\u2713 " : "") + file.path().filename().string();
@@ -1931,6 +1943,99 @@ void WiiUMenuApp::openCustomButtonIconPicker() {
     }
     showDetailScreen(std::move(entries), i18n.tr("custom.icon_title", "Custom button icon"),
                      std::string(), m_settings ? m_settings.get() : nullptr);
+}
+
+// Game Options (+) > Custom icon (SD / .ico): pick any .ico/.png/.jpg from CardsNX my-pictures or SwitchU custom_icons.
+void WiiUMenuApp::openGameLocalIconPicker(std::uint64_t titleId, const std::string& title) {
+    if (titleId == 0) return;
+    auto& i18n = nxui::I18n::instance();
+    std::error_code ec;
+    std::filesystem::create_directories("sdmc:/config/CardsNX/my-pictures", ec);
+    ec.clear();
+    std::filesystem::create_directories("sdmc:/switch/SwitchU/custom_icons", ec);
+
+    auto applyIconFile = [this, titleId](const std::string& srcPath) {
+        if (srcPath.empty()) {
+            clearSteamGridDbArtwork(titleId, GameOptionsScreen::ArtworkKind::Icon);
+            if (m_detail) m_detail->hide();
+            return;
+        }
+        const std::string dst = SteamGridDbManager::iconPath(titleId);
+        std::error_code ioEc;
+        std::filesystem::create_directories(std::filesystem::path(dst).parent_path(), ioEc);
+        ioEc.clear();
+        std::filesystem::copy_file(srcPath, dst, std::filesystem::copy_options::overwrite_existing, ioEc);
+        if (ioEc) {
+            m_audio.playSfx(Sfx::ModalHide);
+            if (m_gameOptions && m_gameOptions->isActive())
+                m_gameOptions->requestToast(nxui::I18n::instance().tr("game.custom_icon_failed", "Could not apply icon."), 2.6f);
+            if (m_detail) m_detail->hide();
+            return;
+        }
+        if (m_grid) {
+            m_folderCoverCache.erase(titleId);
+            m_iconStreamer.reloadTitle(titleId, m_grid->currentPage(), m_grid->iconsPerPage(),
+                                       app().gpu(), app().renderer(), m_grid->allIcons());
+            applyFolderCoversToIcons();
+            if (m_gameOptions && m_gameOptions->isActive() && titleId < kFolderTitleIdPrefix)
+                m_gameOptions->setGameIcon(folderCoverTexture(titleId));
+        }
+        if (m_gameOptions && m_gameOptions->isActive()) {
+            std::error_code aEc;
+            const bool hasHero = std::filesystem::exists(SteamGridDbManager::heroPath(titleId), aEc);
+            aEc.clear();
+            const bool hasLogo = std::filesystem::exists(SteamGridDbManager::logoPath(titleId), aEc);
+            m_gameOptions->refreshArtworkPresence(hasHero, hasLogo, SteamGridDbManager::hasIcon(titleId));
+            m_gameOptions->requestToast(nxui::I18n::instance().tr("game.custom_icon_applied", "Custom icon applied."), 2.6f);
+        }
+        m_audio.playSfx(Sfx::ConfirmPositive);
+        if (m_detail) m_detail->hide();
+    };
+
+    auto loadImage = [this](std::string path) {
+        return [this, path]() -> std::shared_ptr<nxui::Texture> {
+            auto tex = std::make_shared<nxui::Texture>();
+            if (!tex->loadFromFile(app().gpu(), app().renderer(), path, 256)) return nullptr;
+            return tex;
+        };
+    };
+
+    std::vector<ListDetailScreen::Entry> entries;
+    ListDetailScreen::Entry orig;
+    orig.listName = i18n.tr("game.custom_icon_original", "Original game icon");
+    orig.title = orig.listName;
+    orig.body = i18n.tr("game.custom_icon_hint",
+                        "Put .ico, .png or .jpg files in sdmc:/config/CardsNX/my-pictures/ or sdmc:/switch/SwitchU/custom_icons/.");
+    orig.actionHint = i18n.tr("custom.choose_hint", "Press A to choose");
+    orig.onActivate = [applyIconFile]() { applyIconFile(std::string()); };
+    entries.push_back(std::move(orig));
+
+    std::vector<std::filesystem::path> files;
+    for (const char* dir : {"sdmc:/config/CardsNX/my-pictures", "sdmc:/switch/SwitchU/custom_icons"}) {
+        ec.clear();
+        for (const auto& entry : std::filesystem::directory_iterator(dir, ec)) {
+            if (!entry.is_regular_file(ec)) continue;
+            std::string ext = entry.path().extension().string();
+            std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return std::tolower(c); });
+            if (ext == ".ico" || ext == ".png" || ext == ".jpg" || ext == ".jpeg")
+                files.push_back(entry.path());
+        }
+    }
+    std::sort(files.begin(), files.end());
+    for (const auto& p : files) {
+        const std::string path = p.string();
+        ListDetailScreen::Entry e;
+        e.listName = p.filename().string();
+        e.title = p.filename().string();
+        e.body = p.parent_path().string();
+        e.lazyImage = loadImage(path);
+        e.actionHint = i18n.tr("custom.choose_hint", "Press A to choose");
+        e.onActivate = [applyIconFile, path]() { applyIconFile(path); };
+        entries.push_back(std::move(e));
+    }
+    showDetailScreen(std::move(entries),
+                     i18n.tr("game.custom_icon", "Custom icon (SD / .ico)") + " — " + title,
+                     std::string(), m_gameOptions ? m_gameOptions.get() : nullptr);
 }
 
 void WiiUMenuApp::openHomePagesPicker() {
@@ -1967,6 +2072,744 @@ void WiiUMenuApp::openHomePagesPicker() {
     }
     showDetailScreen(std::move(entries), i18n.tr("pages.title", "Home pages"), std::string(),
                      m_settings ? m_settings.get() : nullptr);
+}
+
+namespace {
+constexpr const char* kCardsSettingsPath = "sdmc:/config/CardsNX/settings.json";
+constexpr int kCardsBuiltinPages = 4;
+constexpr int kCardsMaxCustomPages = 8;
+
+std::string hexTitleId(std::uint64_t id) {
+    char buf[17]{};
+    std::snprintf(buf, sizeof(buf), "%016llX", static_cast<unsigned long long>(id));
+    return buf;
+}
+
+std::uint64_t parseHexTitleId(const std::string& s) {
+    if (s.empty()) return 0;
+    char* end = nullptr;
+    const unsigned long long v = std::strtoull(s.c_str(), &end, 16);
+    return (end && *end == '\0') ? static_cast<std::uint64_t>(v) : 0;
+}
+
+std::uint64_t cardsNroId(const std::string& path) {
+    return 0xFF00000000000000ULL | (std::hash<std::string>{}(path) & 0x00FFFFFFFFFFFFFFULL);
+}
+
+bool isCardsForwarder(std::uint64_t id) {
+    return (id >> 56) == 0x05 && (id >> 48) != 0x0500;
+}
+
+bool isCardsMediaApp(const std::string& name, const std::string& path) {
+    std::string low = name + " " + path;
+    for (char& c : low) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return low.find("switchtube") != std::string::npos || low.find("newpipe") != std::string::npos ||
+           low.find("tiktok") != std::string::npos || low.find("anikku") != std::string::npos ||
+           low.find("cinejoy") != std::string::npos;
+}
+} // namespace
+
+void WiiUMenuApp::loadCardsPagesConfig() {
+    m_cardsPageOrder = {0, 1, 2, 3};
+    m_cardsHiddenPages.clear();
+    m_cardsCustomPages.clear();
+    m_cardsGamesIn.clear();
+    m_cardsGamesOut.clear();
+    m_cardsMediaIn.clear();
+    m_cardsMediaOut.clear();
+    m_cardsHiddenCards.clear();
+    m_cardsOrderGames.clear();
+    m_cardsOrderHomebrew.clear();
+    m_cardsOrderMedia.clear();
+    m_cardsNames.clear();
+
+    try {
+        std::ifstream in(kCardsSettingsPath);
+        if (in) {
+            const auto j = nlohmann::json::parse(in);
+            m_cardsPageOrder = j.value("pageOrder", m_cardsPageOrder);
+            m_cardsHiddenPages = j.value("hiddenPages", m_cardsHiddenPages);
+            if (j.contains("customPages") && j["customPages"].is_array()) {
+                for (const auto& p : j["customPages"]) {
+                    if (!p.is_object() || !p.contains("name") || !p["name"].is_string()) continue;
+                    CardsCustomPage cp;
+                    cp.name = p["name"].get<std::string>();
+                    if (cp.name.empty()) continue;
+                    if (p.contains("titles") && p["titles"].is_array()) {
+                        for (const auto& id : p["titles"]) {
+                            if (id.is_string()) {
+                                const std::string s = id.get<std::string>();
+                                if (std::find(cp.titles.begin(), cp.titles.end(), s) == cp.titles.end())
+                                    cp.titles.push_back(s);
+                            }
+                        }
+                    }
+                    m_cardsCustomPages.push_back(std::move(cp));
+                    if (static_cast<int>(m_cardsCustomPages.size()) >= kCardsMaxCustomPages) break;
+                }
+            }
+            m_cardsGamesIn = j.value("gamesIn", m_cardsGamesIn);
+            m_cardsGamesOut = j.value("gamesOut", m_cardsGamesOut);
+            m_cardsMediaIn = j.value("mediaIn", m_cardsMediaIn);
+            m_cardsMediaOut = j.value("mediaOut", m_cardsMediaOut);
+            m_cardsOrderGames = j.value("orderGames", m_cardsOrderGames);
+            m_cardsOrderHomebrew = j.value("orderHomebrew", m_cardsOrderHomebrew);
+            m_cardsOrderMedia = j.value("orderMedia", m_cardsOrderMedia);
+            if (j.contains("hiddenCards") && j["hiddenCards"].is_object()) {
+                for (auto it = j["hiddenCards"].begin(); it != j["hiddenCards"].end(); ++it)
+                    m_cardsHiddenCards.insert(it.key());
+            }
+            if (j.contains("names") && j["names"].is_object()) {
+                for (auto it = j["names"].begin(); it != j["names"].end(); ++it)
+                    if (it.value().is_string()) m_cardsNames[it.key()] = it.value().get<std::string>();
+            }
+            m_cardsPagesLoaded = true;
+        }
+    } catch (...) {
+    }
+
+    if (!m_cardsPagesLoaded) {
+        m_cardsPagesLoaded = true;
+        m_cardsHiddenPages = {2, 3};
+    }
+
+    const int count = kCardsBuiltinPages + static_cast<int>(m_cardsCustomPages.size());
+    std::vector<int> valid;
+    for (int p : m_cardsPageOrder)
+        if (p >= 0 && p < count && std::find(valid.begin(), valid.end(), p) == valid.end())
+            valid.push_back(p);
+    for (int p = 0; p < count; ++p)
+        if (std::find(valid.begin(), valid.end(), p) == valid.end())
+            valid.push_back(p);
+    m_cardsPageOrder = std::move(valid);
+    m_cardsHiddenPages.erase(std::remove_if(m_cardsHiddenPages.begin(), m_cardsHiddenPages.end(),
+                                            [count](int p) { return p < 0 || p >= count; }),
+                             m_cardsHiddenPages.end());
+
+    const auto visible = visibleCardsPages();
+    if (!visible.empty() && std::find(visible.begin(), visible.end(), m_cardsPage) == visible.end())
+        m_cardsPage = visible.front();
+}
+
+bool WiiUMenuApp::saveCardsPagesConfig() {
+    nlohmann::json j = nlohmann::json::object();
+    try {
+        std::ifstream in(kCardsSettingsPath);
+        if (in) j = nlohmann::json::parse(in);
+    } catch (...) {
+        j = nlohmann::json::object();
+    }
+
+    const int count = kCardsBuiltinPages + static_cast<int>(m_cardsCustomPages.size());
+    std::vector<int> valid;
+    for (int p : m_cardsPageOrder)
+        if (p >= 0 && p < count && std::find(valid.begin(), valid.end(), p) == valid.end())
+            valid.push_back(p);
+    for (int p = 0; p < count; ++p)
+        if (std::find(valid.begin(), valid.end(), p) == valid.end())
+            valid.push_back(p);
+    m_cardsPageOrder = std::move(valid);
+
+    j["pageOrder"] = m_cardsPageOrder;
+    j["hiddenPages"] = m_cardsHiddenPages;
+    nlohmann::json arr = nlohmann::json::array();
+    for (const auto& cp : m_cardsCustomPages)
+        arr.push_back({{"name", cp.name}, {"titles", cp.titles}});
+    j["customPages"] = std::move(arr);
+
+    std::error_code ec;
+    std::filesystem::create_directories("sdmc:/config/CardsNX", ec);
+    const std::string tmp = std::string(kCardsSettingsPath) + ".part";
+    {
+        std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
+        if (!out) return false;
+        const std::string dumped = j.dump(2) + "\n";
+        out.write(dumped.data(), static_cast<std::streamsize>(dumped.size()));
+        out.flush();
+        if (!out) return false;
+    }
+    std::filesystem::rename(tmp, kCardsSettingsPath, ec);
+    if (ec) {
+        std::filesystem::remove(kCardsSettingsPath, ec);
+        ec.clear();
+        std::filesystem::rename(tmp, kCardsSettingsPath, ec);
+    }
+    return !ec;
+}
+
+void WiiUMenuApp::ensureHomebrewCatalogLoaded() {
+    if (!m_homebrewCatalogEntries.empty()) return;
+    if (!m_homebrewScanned) {
+        m_homebrewApps = scanHomebrew("", false);
+        m_homebrewScanned = true;
+    }
+    m_homebrewCatalogEntries.clear();
+    std::lock_guard<std::mutex> lock(m_nroPathMutex);
+    for (const auto& hb : m_homebrewApps) {
+        if (hb.path.empty()) continue;
+        const std::uint64_t id = cardsNroId(hb.path);
+        m_nroPathById[id] = hb.path;
+        AppEntry e;
+        e.id = hexTitleId(id);
+        e.title = hb.name.empty() ? hb.path : hb.name;
+        e.englishTitle = e.title;
+        auto nit = m_cardsNames.find(hb.path);
+        if (nit != m_cardsNames.end() && !nit->second.empty()) e.title = nit->second;
+        auto nitHex = m_cardsNames.find(e.id);
+        if (nitHex != m_cardsNames.end() && !nitHex->second.empty()) e.title = nitHex->second;
+        auto swIt = m_customNames.find(id);
+        if (swIt != m_customNames.end() && !swIt->second.empty()) e.title = swIt->second;
+        e.titleId = id;
+        e.viewFlags = 0;
+        e.userRequired = false;
+        e.startupUserKnown = true;
+        e.startupUserAccount = 0;
+        e.kind = GridEntryKind::Application;
+        e.nroPath = hb.path;
+        m_homebrewCatalogEntries.push_back(std::move(e));
+    }
+}
+
+std::vector<int> WiiUMenuApp::visibleCardsPages() const {
+    const int count = kCardsBuiltinPages + static_cast<int>(m_cardsCustomPages.size());
+    std::vector<int> out;
+    for (int p : m_cardsPageOrder) {
+        if (p < 0 || p >= count) continue;
+        if (p == 2) continue; // Nintendo system cards page is not used as a grid page in SwitchU
+        if (std::find(m_cardsHiddenPages.begin(), m_cardsHiddenPages.end(), p) != m_cardsHiddenPages.end())
+            continue;
+        out.push_back(p);
+    }
+    if (out.empty()) out.push_back(0);
+    return out;
+}
+
+std::string WiiUMenuApp::cardsPageName(int pageId) const {
+    auto& i18n = nxui::I18n::instance();
+    switch (pageId) {
+        case 0: return i18n.tr("cards.page.games", "Games");
+        case 1: return i18n.tr("cards.page.homebrew", "Homebrew");
+        case 2: return "Nintendo";
+        case 3: return i18n.tr("cards.page.media", "Media");
+        default: {
+            const int idx = pageId - kCardsBuiltinPages;
+            if (idx >= 0 && idx < static_cast<int>(m_cardsCustomPages.size()))
+                return m_cardsCustomPages[static_cast<std::size_t>(idx)].name;
+            return i18n.tr("cards.page.games", "Games");
+        }
+    }
+}
+
+GridModel WiiUMenuApp::buildCardsPageModel(int pageId) {
+    ensureHomebrewCatalogLoaded();
+
+    auto listed = [](const std::vector<std::string>& list, const AppEntry& e) {
+        const std::string hex = hexTitleId(e.titleId);
+        if (std::find(list.begin(), list.end(), hex) != list.end()) return true;
+        if (!e.nroPath.empty() && std::find(list.begin(), list.end(), e.nroPath) != list.end()) return true;
+        return false;
+    };
+    auto isHidden = [this](const AppEntry& e) {
+        const std::string hex = hexTitleId(e.titleId);
+        if (m_cardsHiddenCards.count(hex) > 0) return true;
+        if (!e.nroPath.empty() && m_cardsHiddenCards.count(e.nroPath) > 0) return true;
+        return false;
+    };
+
+    std::vector<AppEntry> games;
+    std::vector<AppEntry> homebrew;
+    for (const auto& raw : m_allApps) {
+        if (raw.titleId == 0) continue;
+        AppEntry e = raw;
+        const std::string hex = hexTitleId(e.titleId);
+        auto cn = m_cardsNames.find(hex);
+        if (cn != m_cardsNames.end() && !cn->second.empty() && !m_customNames.count(e.titleId))
+            e.title = cn->second;
+        e.widgetColumns = 1;
+        e.widgetRows = 1;
+        if (isHidden(e)) continue;
+        if (isCardsForwarder(e.titleId)) homebrew.push_back(std::move(e));
+        else games.push_back(std::move(e));
+    }
+    for (const auto& hb : m_homebrewCatalogEntries) {
+        if (!isHidden(hb)) homebrew.push_back(hb);
+    }
+
+    for (auto it = games.begin(); it != games.end();) {
+        if (listed(m_cardsGamesOut, *it)) {
+            homebrew.push_back(std::move(*it));
+            it = games.erase(it);
+        } else {
+            ++it;
+        }
+    }
+    for (auto it = homebrew.begin(); it != homebrew.end();) {
+        if (listed(m_cardsGamesIn, *it)) {
+            games.push_back(std::move(*it));
+            it = homebrew.erase(it);
+        } else {
+            ++it;
+        }
+    }
+    std::vector<AppEntry> media;
+    for (auto it = homebrew.begin(); it != homebrew.end();) {
+        const bool own = !it->nroPath.empty() && isCardsMediaApp(it->title, it->nroPath);
+        if ((own && !listed(m_cardsMediaOut, *it)) || listed(m_cardsMediaIn, *it)) {
+            media.push_back(std::move(*it));
+            it = homebrew.erase(it);
+        } else {
+            ++it;
+        }
+    }
+
+    auto applySavedOrder = [](std::vector<AppEntry>& list, const std::vector<std::string>& order) {
+        if (order.empty()) return;
+        std::unordered_map<std::string, int> rank;
+        for (int i = 0; i < static_cast<int>(order.size()); ++i)
+            rank.emplace(order[static_cast<std::size_t>(i)], i);
+        std::stable_sort(list.begin(), list.end(), [&](const AppEntry& a, const AppEntry& b) {
+            const auto ia = rank.find(hexTitleId(a.titleId));
+            const auto ib = rank.find(hexTitleId(b.titleId));
+            const int ra = ia != rank.end() ? ia->second : 1000000;
+            const int rb = ib != rank.end() ? ib->second : 1000000;
+            return ra < rb;
+        });
+    };
+
+    std::vector<AppEntry> chosen;
+    if (pageId == 0) {
+        applySavedOrder(games, m_cardsOrderGames);
+        chosen = std::move(games);
+    } else if (pageId == 1) {
+        applySavedOrder(homebrew, m_cardsOrderHomebrew);
+        chosen = std::move(homebrew);
+    } else if (pageId == 3) {
+        applySavedOrder(media, m_cardsOrderMedia);
+        chosen = std::move(media);
+    } else if (pageId >= kCardsBuiltinPages) {
+        const int customIdx = pageId - kCardsBuiltinPages;
+        if (customIdx >= 0 && customIdx < static_cast<int>(m_cardsCustomPages.size())) {
+            std::unordered_map<std::string, AppEntry> byHex;
+            for (const auto& g : games) byHex.emplace(hexTitleId(g.titleId), g);
+            for (const auto& h : homebrew) byHex.emplace(hexTitleId(h.titleId), h);
+            for (const auto& m : media) byHex.emplace(hexTitleId(m.titleId), m);
+            for (const auto& raw : m_allApps) {
+                const std::string hex = hexTitleId(raw.titleId);
+                if (!byHex.count(hex)) {
+                    AppEntry e = raw;
+                    e.widgetColumns = 1;
+                    e.widgetRows = 1;
+                    byHex.emplace(hex, std::move(e));
+                }
+            }
+            for (const auto& tidStr : m_cardsCustomPages[static_cast<std::size_t>(customIdx)].titles) {
+                auto it = byHex.find(tidStr);
+                if (it != byHex.end()) chosen.push_back(it->second);
+            }
+        }
+    }
+
+    const int cols = std::clamp(m_config.gridColumns, 1, 8);
+    const int rows = std::clamp(m_config.gridRows, 1, 5);
+    const int perPage = std::max(1, cols * rows);
+    const int totalSlots = std::max(perPage, ((static_cast<int>(chosen.size()) + perPage - 1) / perPage) * perPage);
+
+    GridModel model;
+    for (int i = 0; i < totalSlots; ++i) {
+        if (i < static_cast<int>(chosen.size())) model.addEntry(chosen[static_cast<std::size_t>(i)]);
+        else model.addEntry({});
+    }
+    return model;
+}
+
+void WiiUMenuApp::applyEffectivePageLayout(int appCount) {
+    // Custom pages with < 10 games automatically switch to DynamicLine (the alternate view)
+    // without overwriting m_config.appLayoutMode; built-in pages or >= 10 games restore it.
+    const AppLayoutMode target =
+        (m_openFolderId == 0 && m_cardsPagesLoaded && m_cardsPage >= kCardsBuiltinPages && appCount < 10)
+            ? AppLayoutMode::DynamicLine
+            : m_config.appLayoutMode;
+    if (m_appLayoutMode == target && (!m_grid || m_grid->layoutMode() == target))
+        return;
+    m_appLayoutMode = target;
+    if (m_grid)
+        m_grid->setLayoutMode(m_appLayoutMode);
+    if (m_steamGridDbBackdrop) {
+        m_steamGridDbBackdrop->setLayoutMode(m_appLayoutMode);
+        showFocusedSteamGridDbArtwork(true);
+    }
+    configureDynamicLineNavigation();
+}
+
+void WiiUMenuApp::switchToCardsPage(int pageId, bool showBanner, bool landOnLastSubpage) {
+    loadCardsPagesConfig();
+    const auto visible = visibleCardsPages();
+    if (std::find(visible.begin(), visible.end(), pageId) == visible.end() && !visible.empty())
+        pageId = visible.front();
+    m_cardsPage = pageId;
+    if (m_openFolderId != 0)
+        closeFolder(false, false);
+
+    GridModel model = buildRootFolderModel();
+    int appCount = 0;
+    std::uint64_t firstTid = 0;
+    for (int i = 0; i < model.count(); ++i) {
+        if (model.at(i).isApplication() && model.at(i).titleId != 0) {
+            ++appCount;
+            if (firstTid == 0) firstTid = model.at(i).titleId;
+        }
+    }
+    applyEffectivePageLayout(appCount);
+    applyDisplayModel(std::move(model), firstTid, true);
+    if (m_grid) {
+        const int targetPage = (landOnLastSubpage && m_appLayoutMode == AppLayoutMode::Grid && m_grid->totalPages() > 1)
+            ? (m_grid->totalPages() - 1)
+            : 0;
+        m_grid->setPage(targetPage);
+    }
+    syncPageIndicator();
+
+    if (showBanner && m_discordBanner) {
+        int pos = 1;
+        for (std::size_t i = 0; i < visible.size(); ++i)
+            if (visible[i] == m_cardsPage) { pos = static_cast<int>(i) + 1; break; }
+        const std::string pName = cardsPageName(m_cardsPage);
+        const std::string sub = fmt::format("{} apps  ·  {}/{}", appCount, pos, std::max<std::size_t>(1, visible.size()));
+        m_discordBanner->setContent(pName, sub);
+        m_discordBanner->setPicture(nullptr, false);
+        m_discordBanner->setFallback(nxui::Color(0.24f, 0.56f, 0.96f, 1.f),
+                                     pName.empty() ? "P" : std::string(1, static_cast<char>(std::toupper(static_cast<unsigned char>(pName[0])))));
+        m_discordBanner->setHint("\xEE\x83\xA4", nxui::I18n::instance().tr("settings.homenx.switch_page", "Next"));
+        m_discordBanner->setHintShown(true);
+        m_bannerIsDiscord = false;
+        m_discordBanner->slideIn();
+        m_discordBannerLeft = 2.2f;
+    }
+}
+
+void WiiUMenuApp::cycleCardsPage(int dir, bool landOnLastSubpage) {
+    loadCardsPagesConfig();
+    const auto visible = visibleCardsPages();
+    if (visible.empty()) return;
+    int idx = 0;
+    for (int i = 0; i < static_cast<int>(visible.size()); ++i) {
+        if (visible[static_cast<std::size_t>(i)] == m_cardsPage) {
+            idx = i;
+            break;
+        }
+    }
+    const int n = static_cast<int>(visible.size());
+    const int nextIdx = ((idx + dir) % n + n) % n;
+    m_audio.playSfx(Sfx::Navigate);
+    switchToCardsPage(visible[static_cast<std::size_t>(nextIdx)], true, landOnLastSubpage);
+}
+
+void WiiUMenuApp::createNewCardsPage(std::uint64_t initialTitleId) {
+    loadCardsPagesConfig();
+    auto& i18n = nxui::I18n::instance();
+    if (static_cast<int>(m_cardsCustomPages.size()) >= kCardsMaxCustomPages) {
+        if (m_dialog) {
+            m_dialog->show(i18n.tr("pages.max_reached_title", "Maximum pages reached"),
+                           i18n.tr("pages.max_reached_body", "You can have up to 8 custom pages in CardsNX / SwitchU."),
+                           {{i18n.tr("button.ok", "OK"), [] {}, true}}, 0, {});
+            focusManager().setFocus(m_dialog.get());
+        }
+        return;
+    }
+    requestTextEntry(i18n.tr("pages.create_new", "Create new page"),
+                     i18n.tr("pages.name_guide", "Enter a name for the custom page (shared with CardsNX)"),
+                     "", 32, false,
+                     [this, initialTitleId](const std::string& name) {
+                         if (name.empty()) return;
+                         loadCardsPagesConfig();
+                         if (static_cast<int>(m_cardsCustomPages.size()) >= kCardsMaxCustomPages) return;
+                         CardsCustomPage cp;
+                         cp.name = name;
+                         if (initialTitleId != 0)
+                             cp.titles.push_back(hexTitleId(initialTitleId));
+                         const int newPageId = kCardsBuiltinPages + static_cast<int>(m_cardsCustomPages.size());
+                         m_cardsCustomPages.push_back(std::move(cp));
+                         m_cardsPageOrder.push_back(newPageId);
+                         saveCardsPagesConfig();
+                         m_audio.playSfx(Sfx::ConfirmPositive);
+                         if (initialTitleId != 0) {
+                             if (m_gameOptions && m_gameOptions->isActive())
+                                 m_gameOptions->hide();
+                             switchToCardsPage(newPageId, true);
+                         } else {
+                             openCardsCustomPageApps(newPageId - kCardsBuiltinPages, nullptr);
+                         }
+                     });
+}
+
+void WiiUMenuApp::openCardsPagesManager(nxui::Widget* returnFocus) {
+    loadCardsPagesConfig();
+    auto& i18n = nxui::I18n::instance();
+    std::vector<ListDetailScreen::Entry> entries;
+
+    if (static_cast<int>(m_cardsCustomPages.size()) < kCardsMaxCustomPages) {
+        ListDetailScreen::Entry createEntry;
+        createEntry.listName = "+ " + i18n.tr("pages.create_new", "Create new page");
+        createEntry.title = createEntry.listName;
+        createEntry.body = i18n.tr("pages.create_body",
+            "Creates a new custom page shared between SwitchU and CardsNX, then lets you choose which games and apps appear on it.");
+        createEntry.actionHint = i18n.tr("custom.choose_hint", "Press A to create");
+        createEntry.onActivate = [this]() {
+            if (m_detail) m_detail->hide();
+            createNewCardsPage(0);
+        };
+        entries.push_back(std::move(createEntry));
+    }
+
+    const auto visible = visibleCardsPages();
+    for (int pageId : visible) {
+        const bool isActive = (pageId == m_cardsPage);
+        const std::string name = cardsPageName(pageId);
+        ListDetailScreen::Entry e;
+        e.listName = (isActive ? "✓ " : "") + name;
+        e.title = name;
+        if (pageId < kCardsBuiltinPages) {
+            e.body = i18n.tr("pages.builtin_body", "Built-in CardsNX page. Press A to switch HOME to this page.");
+            e.actionHint = i18n.tr("pages.switch_hint", "Press A to open page");
+            e.onActivate = [this, pageId]() {
+                m_audio.playSfx(Sfx::ConfirmPositive);
+                if (m_detail) m_detail->hide();
+                if (m_settings && m_settings->isActive()) m_settings->hide();
+                m_navigator.resetToHome();
+                switchToCardsPage(pageId, true);
+            };
+        } else {
+            const int customIdx = pageId - kCardsBuiltinPages;
+            const int count = (customIdx >= 0 && customIdx < static_cast<int>(m_cardsCustomPages.size()))
+                ? static_cast<int>(m_cardsCustomPages[static_cast<std::size_t>(customIdx)].titles.size()) : 0;
+            e.title = name + " (" + std::to_string(count) + " apps)";
+            e.body = i18n.tr("pages.custom_body", "Custom page shared with CardsNX. Open it, add/remove apps, rename or delete it.");
+            e.actionHint = i18n.tr("pages.manage_hint", "Press A for page options");
+            e.onActivate = [this, customIdx, returnFocus]() {
+                openEditCardsCustomPage(customIdx, returnFocus);
+            };
+        }
+        entries.push_back(std::move(e));
+    }
+
+    showDetailScreen(std::move(entries), i18n.tr("settings.homenx.custom_pages", "Custom pages (CardsNX)"),
+                     std::string(), returnFocus ? returnFocus : (m_settings && m_settings->isActive() ? m_settings.get() : nullptr));
+}
+
+void WiiUMenuApp::openEditCardsCustomPage(int customIdx, nxui::Widget* returnFocus) {
+    loadCardsPagesConfig();
+    if (customIdx < 0 || customIdx >= static_cast<int>(m_cardsCustomPages.size())) return;
+    auto& i18n = nxui::I18n::instance();
+    const int pageId = kCardsBuiltinPages + customIdx;
+    const std::string pageName = m_cardsCustomPages[static_cast<std::size_t>(customIdx)].name;
+    const int appCount = static_cast<int>(m_cardsCustomPages[static_cast<std::size_t>(customIdx)].titles.size());
+
+    std::vector<ListDetailScreen::Entry> entries;
+    {
+        ListDetailScreen::Entry openE;
+        openE.listName = i18n.tr("pages.open_this", "Switch to this page");
+        openE.title = pageName + " (" + std::to_string(appCount) + " apps)";
+        openE.body = i18n.tr("pages.open_body", "Show this page on the HOME grid now.");
+        openE.actionHint = i18n.tr("pages.switch_hint", "Press A to open page");
+        openE.onActivate = [this, pageId]() {
+            m_audio.playSfx(Sfx::ConfirmPositive);
+            if (m_detail) m_detail->hide();
+            if (m_settings && m_settings->isActive()) m_settings->hide();
+            m_navigator.resetToHome();
+            switchToCardsPage(pageId, true);
+        };
+        entries.push_back(std::move(openE));
+    }
+    {
+        ListDetailScreen::Entry appsE;
+        appsE.listName = i18n.tr("pages.edit_apps", "Add / remove apps") + " (" + std::to_string(appCount) + ")";
+        appsE.title = appsE.listName;
+        appsE.body = i18n.tr("pages.edit_apps_body", "Choose which games and homebrew apps appear on this page in both SwitchU and CardsNX.");
+        appsE.actionHint = i18n.tr("custom.choose_hint", "Press A to edit apps");
+        appsE.onActivate = [this, customIdx, returnFocus]() {
+            openCardsCustomPageApps(customIdx, returnFocus);
+        };
+        entries.push_back(std::move(appsE));
+    }
+    {
+        ListDetailScreen::Entry renE;
+        renE.listName = i18n.tr("pages.rename", "Rename page");
+        renE.title = renE.listName;
+        renE.body = pageName;
+        renE.actionHint = i18n.tr("custom.choose_hint", "Press A to rename");
+        renE.onActivate = [this, customIdx, pageName, returnFocus]() {
+            if (m_detail) m_detail->hide();
+            requestTextEntry(nxui::I18n::instance().tr("pages.rename", "Rename page"),
+                             nxui::I18n::instance().tr("pages.name_guide", "Enter a new name for this page"),
+                             pageName, 32, false,
+                             [this, customIdx, returnFocus](const std::string& newName) {
+                                 if (newName.empty()) return;
+                                 loadCardsPagesConfig();
+                                 if (customIdx >= 0 && customIdx < static_cast<int>(m_cardsCustomPages.size())) {
+                                     m_cardsCustomPages[static_cast<std::size_t>(customIdx)].name = newName;
+                                     saveCardsPagesConfig();
+                                     m_audio.playSfx(Sfx::ConfirmPositive);
+                                 }
+                                 openEditCardsCustomPage(customIdx, returnFocus);
+                             });
+        };
+        entries.push_back(std::move(renE));
+    }
+    {
+        ListDetailScreen::Entry delE;
+        delE.listName = i18n.tr("pages.delete", "Delete page");
+        delE.title = delE.listName;
+        delE.body = i18n.tr("pages.delete_body", "Removes this custom page from SwitchU and CardsNX. None of the games are uninstalled.");
+        delE.actionHint = i18n.tr("custom.choose_hint", "Press A to delete");
+        delE.onActivate = [this, customIdx, pageId, returnFocus]() {
+            loadCardsPagesConfig();
+            if (customIdx < 0 || customIdx >= static_cast<int>(m_cardsCustomPages.size())) return;
+            m_cardsCustomPages.erase(m_cardsCustomPages.begin() + customIdx);
+            for (auto* list : {&m_cardsPageOrder, &m_cardsHiddenPages}) {
+                list->erase(std::remove(list->begin(), list->end(), pageId), list->end());
+                for (int& p : *list)
+                    if (p > pageId) --p;
+            }
+            saveCardsPagesConfig();
+            m_audio.playSfx(Sfx::ConfirmPositive);
+            if (m_cardsPage == pageId) m_cardsPage = visibleCardsPages().front();
+            else if (m_cardsPage > pageId) --m_cardsPage;
+            applyDisplayModel(buildRootFolderModel(), 0, false);
+            syncPageIndicator();
+            openCardsPagesManager(returnFocus);
+        };
+        entries.push_back(std::move(delE));
+    }
+
+    showDetailScreen(std::move(entries), pageName, std::string(), returnFocus);
+}
+
+void WiiUMenuApp::openCardsCustomPageApps(int customIdx, nxui::Widget* returnFocus) {
+    loadCardsPagesConfig();
+    ensureHomebrewCatalogLoaded();
+    if (customIdx < 0 || customIdx >= static_cast<int>(m_cardsCustomPages.size())) return;
+    auto& cp = m_cardsCustomPages[static_cast<std::size_t>(customIdx)];
+    const int pageId = kCardsBuiltinPages + customIdx;
+
+    struct Candidate {
+        std::string hex;
+        std::string title;
+        bool isHomebrew = false;
+    };
+    std::vector<Candidate> candidates;
+    for (const auto& app : m_allApps) {
+        if (app.titleId == 0) continue;
+        const std::string hex = hexTitleId(app.titleId);
+        if (m_cardsHiddenCards.count(hex) > 0) continue;
+        std::string t = app.title;
+        auto cn = m_cardsNames.find(hex);
+        if (cn != m_cardsNames.end() && !cn->second.empty() && !m_customNames.count(app.titleId))
+            t = cn->second;
+        candidates.push_back({hex, t, isCardsForwarder(app.titleId)});
+    }
+    for (const auto& hb : m_homebrewCatalogEntries) {
+        const std::string hex = hexTitleId(hb.titleId);
+        if (m_cardsHiddenCards.count(hex) > 0 || (!hb.nroPath.empty() && m_cardsHiddenCards.count(hb.nroPath) > 0))
+            continue;
+        candidates.push_back({hex, hb.title, true});
+    }
+    std::sort(candidates.begin(), candidates.end(), [](const Candidate& a, const Candidate& b) {
+        if (a.isHomebrew != b.isHomebrew) return !a.isHomebrew;
+        return a.title < b.title;
+    });
+
+    std::vector<ListDetailScreen::Entry> entries;
+    {
+        ListDetailScreen::Entry doneE;
+        doneE.listName = "← " + cp.name + " (" + std::to_string(cp.titles.size()) + " apps)";
+        doneE.title = cp.name;
+        doneE.body = "Press A to open this page on HOME, or B to go back.";
+        doneE.actionHint = "Press A to open page";
+        doneE.onActivate = [this, pageId]() {
+            if (m_detail) m_detail->hide();
+            if (m_settings && m_settings->isActive()) m_settings->hide();
+            m_navigator.resetToHome();
+            switchToCardsPage(pageId, true);
+        };
+        entries.push_back(std::move(doneE));
+    }
+
+    for (const auto& cand : candidates) {
+        const bool inPage = std::find(cp.titles.begin(), cp.titles.end(), cand.hex) != cp.titles.end();
+        ListDetailScreen::Entry e;
+        e.listName = (inPage ? "✓ " : "   ") + cand.title;
+        e.title = cand.title + (cand.isHomebrew ? "  [Homebrew]" : "  [Game]");
+        e.body = inPage ? "Currently on this page. Press A to remove it." : "Not on this page. Press A to add it.";
+        e.actionHint = inPage ? "Press A to remove" : "Press A to add";
+        const std::string hex = cand.hex;
+        e.onActivate = [this, customIdx, pageId, hex, returnFocus]() {
+            loadCardsPagesConfig();
+            if (customIdx < 0 || customIdx >= static_cast<int>(m_cardsCustomPages.size())) return;
+            auto& titles = m_cardsCustomPages[static_cast<std::size_t>(customIdx)].titles;
+            auto it = std::find(titles.begin(), titles.end(), hex);
+            if (it != titles.end()) titles.erase(it);
+            else titles.push_back(hex);
+            saveCardsPagesConfig();
+            m_audio.playSfx(Sfx::ConfirmPositive);
+            if (m_cardsPage == pageId) {
+                applyDisplayModel(buildRootFolderModel(), parseHexTitleId(hex), false);
+                syncPageIndicator();
+            }
+            openCardsCustomPageApps(customIdx, returnFocus);
+        };
+        entries.push_back(std::move(e));
+    }
+
+    showDetailScreen(std::move(entries), cp.name, std::string(), returnFocus);
+}
+
+void WiiUMenuApp::openGameCardsPagesPicker(std::uint64_t titleId, const std::string& title) {
+    loadCardsPagesConfig();
+    auto& i18n = nxui::I18n::instance();
+    const std::string hex = hexTitleId(titleId);
+    std::vector<ListDetailScreen::Entry> entries;
+
+    for (int i = 0; i < static_cast<int>(m_cardsCustomPages.size()); ++i) {
+        const auto& cp = m_cardsCustomPages[static_cast<std::size_t>(i)];
+        const bool inPage = std::find(cp.titles.begin(), cp.titles.end(), hex) != cp.titles.end();
+        ListDetailScreen::Entry e;
+        e.listName = (inPage ? "✓ " : "   ") + cp.name;
+        e.title = cp.name + "  ·  " + title;
+        e.body = inPage ? "On this custom page. Press A to remove." : "Press A to add to this custom page.";
+        e.actionHint = inPage ? "Press A to remove" : "Press A to add";
+        e.onActivate = [this, i, titleId, title, hex]() {
+            loadCardsPagesConfig();
+            if (i < 0 || i >= static_cast<int>(m_cardsCustomPages.size())) return;
+            auto& titles = m_cardsCustomPages[static_cast<std::size_t>(i)].titles;
+            auto it = std::find(titles.begin(), titles.end(), hex);
+            if (it != titles.end()) titles.erase(it);
+            else titles.push_back(hex);
+            saveCardsPagesConfig();
+            m_audio.playSfx(Sfx::ConfirmPositive);
+            if (m_cardsPage == kCardsBuiltinPages + i) {
+                applyDisplayModel(buildRootFolderModel(), titleId, false);
+                syncPageIndicator();
+            }
+            openGameCardsPagesPicker(titleId, title);
+        };
+        entries.push_back(std::move(e));
+    }
+
+    if (static_cast<int>(m_cardsCustomPages.size()) < kCardsMaxCustomPages) {
+        ListDetailScreen::Entry createE;
+        createE.listName = "+ " + i18n.tr("pages.create_new", "Create new page");
+        createE.title = createE.listName + "  ·  " + title;
+        createE.body = "Create a new custom page and add this software to it.";
+        createE.actionHint = "Press A to create";
+        createE.onActivate = [this, titleId]() {
+            if (m_detail) m_detail->hide();
+            createNewCardsPage(titleId);
+        };
+        entries.push_back(std::move(createE));
+    }
+
+    showDetailScreen(std::move(entries), title, std::string(),
+                     m_gameOptions && m_gameOptions->isActive() ? m_gameOptions.get() : nullptr);
 }
 
 // Settings > HomeNX > Return timing: how long this HomeNX start took, step by

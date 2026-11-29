@@ -62,7 +62,11 @@ std::vector<Font::FallbackData>& Font::fallbackData() {
 }
 
 void Font::addFallback(const void* data, std::size_t size) {
-    if (data && size) fallbackData().push_back({data, size});
+    if (!data || !size) return;
+    auto& list = fallbackData();
+    for (const auto& existing : list)
+        if (existing.data == data && existing.size == size) return;
+    list.push_back({data, size});
 }
 
 Font::~Font() {

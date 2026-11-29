@@ -4,6 +4,7 @@
 #include <nxui/core/Input.hpp>
 #include <atomic>
 #include <cstdint>
+#include <functional>
 #include <memory>
 
 namespace nxui {
@@ -38,6 +39,19 @@ public:
 
     /// Queue an activity change from inside the main loop.
     void requestActivity(std::unique_ptr<Activity> activity);
+
+    /// Queue a framebuffer resize to run right before the next pending activity's onCreate().
+    void requestFramebufferResolution(int w, int h) { m_pendingFbW = w; m_pendingFbH = h; }
+
+    /// Signal that the TV resolution setting changed so the host loop can re-evaluate live.
+    static void notifyResolutionChanged() { s_resolutionChanged.store(true, std::memory_order_relaxed); }
+    static bool takeResolutionChanged() { return s_resolutionChanged.exchange(false, std::memory_order_relaxed); }
+
+    /// Optional per-frame hook invoked while awake and running, before pending activity swaps.
+    void setOnTick(std::function<void(float)> cb) { m_onTick = std::move(cb); }
+
+    /// True if the current activity reports an active lock screen.
+    bool isActivityLocked() const;
 
     /// Initialise GPU, Renderer, Input, then call activity->onCreate().
     bool initialize();
@@ -110,6 +124,10 @@ private:
 
     std::unique_ptr<Activity> m_activity;
     std::unique_ptr<Activity> m_pendingActivity;
+    std::function<void(float)> m_onTick;
+    int m_pendingFbW = 0;
+    int m_pendingFbH = 0;
+    static inline std::atomic<bool> s_resolutionChanged{false};
     bool m_running = true;
     bool m_renderEnabled = true;
     bool m_idleThrottle = true;

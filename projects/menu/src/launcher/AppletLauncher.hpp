@@ -80,6 +80,8 @@ public:
 
 #ifdef SWITCHU_MENU
     void setStartupStatus(uint64_t suspendedTitleId, bool appRunning);
+    static uint64_t liveSuspendedTitleId();
+    static bool     liveAppRunning();
 #endif
 
 private:

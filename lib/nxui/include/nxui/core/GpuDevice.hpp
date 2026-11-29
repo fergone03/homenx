@@ -77,6 +77,12 @@ public:
 
     bool initialize();
     void shutdown();
+#ifdef NXUI_BACKEND_DEKO3D
+    /// Recreate swapchain + framebuffer + depth-stencil at a new resolution while idle.
+    bool resizeFramebuffer(int w, int h);
+#else
+    bool resizeFramebuffer(int, int) { return true; }
+#endif
 
     int  beginFrame();
     void endFrame();

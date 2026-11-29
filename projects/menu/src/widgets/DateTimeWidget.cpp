@@ -53,9 +53,27 @@ void DateTimeWidget::refreshTime() {
 void DateTimeWidget::warmGlyphs(nxui::Renderer& ren) {
     if (!m_font) return;
     nxui::Font* sf = m_smallFont ? m_smallFont : m_font;
-    const nxui::Color none{1.f, 1.f, 1.f, 0.f};
-    drawGlyphs(ren, m_font, m_bigGlyphs, "0123456789:APM", -1000.f, -1000.f, none, 1.f, true);
-    drawGlyphs(ren, sf, m_smallGlyphs, "0123456789/", -1000.f, -1000.f, none, 0.7f, true);
+    auto warm = [&ren](nxui::Font* font, Glyphs& glyphs, const char* chars) {
+        if (glyphs.revision != font->revision()) {
+            glyphs.tex.clear();
+            glyphs.old.clear();
+            glyphs.revision = font->revision();
+            glyphs.retryAt = 0;
+        }
+        for (const char* p = chars; *p; ++p) {
+            const char c = *p;
+            if (c == ' ') continue;
+            auto& tex = glyphs.tex[c];
+            if (tex && tex->valid()) continue;
+            tex = std::make_unique<nxui::Texture>();
+            if (!font->renderTo(ren, std::string(1, c), *tex)) {
+                tex.reset();
+                break;
+            }
+        }
+    };
+    warm(m_font, m_bigGlyphs, "0123456789:APM");
+    warm(sf, m_smallGlyphs, "0123456789/");
 }
 
 void DateTimeWidget::onContentRender(nxui::Renderer& ren) {

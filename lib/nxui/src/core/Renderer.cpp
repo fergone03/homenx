@@ -384,8 +384,12 @@ void Renderer::flush() {
     uint32_t batchVerts = m_vtxCount - m_vtxBatchStart;
     if (batchVerts == 0) return;
 
-    auto cmd = m_gpu.cmdBuf();
     int slot = m_gpu.slot();
+    if (slot < 0) {
+        m_vtxBatchStart = m_vtxCount;
+        return;
+    }
+    auto cmd = m_gpu.cmdBuf();
 
     // If any image descriptor was written via CPU memcpy since the last
     // barrier, invalidate the GPU's descriptor cache NOW, before the
@@ -681,6 +685,7 @@ void Renderer::applyWave(float time, float amplitude, float frequency) {
 // Geometry emission
 
 void Renderer::addVertex(float x, float y, float u, float v, const Color& c) {
+    if (!m_vtxBase || m_gpu.slot() < 0) return;
     if (m_vtxCount >= GpuDevice::MAX_VERTICES) {
         std::printf("[Renderer] WARN: vertex buffer full (%u)\n", m_vtxCount);
         return;

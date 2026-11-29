@@ -64,13 +64,32 @@ void Application::requestActivity(std::unique_ptr<Activity> activity) {
         m_pendingActivity->m_app = this;
 }
 
+bool Application::isActivityLocked() const {
+    return m_activity && m_activity->isLocked();
+}
+
 bool Application::applyPendingActivity() {
     if (!m_pendingActivity)
         return true;
 
     AnimationManager::instance().clear();
-    if (m_activity)
+    m_gpu.waitIdle();
+    if (m_activity) {
         m_activity->onDestroy();
+        m_activity.reset();
+    }
+    m_gpu.waitIdle();
+#ifndef NXUI_BACKEND_SDL2
+    if (m_renderer)
+        m_renderer->reclaimReleasedTextureSlotsAfterIdle();
+    if (m_pendingFbW > 0 && m_pendingFbH > 0) {
+        const int w = m_pendingFbW;
+        const int h = m_pendingFbH;
+        m_pendingFbW = 0;
+        m_pendingFbH = 0;
+        m_gpu.resizeFramebuffer(w, h);
+    }
+#endif
 
     m_activity = std::move(m_pendingActivity);
     m_deepIdle = false; // the new screen starts awake
@@ -293,6 +312,9 @@ void Application::run() {
             // pressed). Don't render another frame of the home screen — go
             // straight to the sleep loop so the screen goes dark immediately.
             if (m_sleeping) continue;
+            if (m_running && m_onTick)
+                m_onTick(dt);
+            if (!m_running) break;
             setPhase("changing screens");
             if (!applyPendingActivity()) {
                 m_running = false;

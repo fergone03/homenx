@@ -24,6 +24,14 @@ void AppletLauncher::init(Callbacks cbs) {
 }
 
 #ifdef SWITCHU_MENU
+namespace {
+std::atomic<uint64_t> s_liveSuspendedTitleId{0};
+std::atomic<bool>     s_liveAppRunning{false};
+}
+
+uint64_t AppletLauncher::liveSuspendedTitleId() { return s_liveSuspendedTitleId.load(); }
+bool     AppletLauncher::liveAppRunning()       { return s_liveAppRunning.load(); }
+
 bool AppletLauncher::isAppRunning() const  { return m_appRunning; }
 bool AppletLauncher::appHasForeground() const { return m_appHasForeground; }
 bool AppletLauncher::isAppSuspended(uint64_t titleId) const {
@@ -31,13 +39,15 @@ bool AppletLauncher::isAppSuspended(uint64_t titleId) const {
 }
 uint64_t AppletLauncher::suspendedTitleId() const { return m_suspendedTitleId; }
 
-void AppletLauncher::setAppRunning(bool v)          { m_appRunning = v; }
+void AppletLauncher::setAppRunning(bool v)          { m_appRunning = v; s_liveAppRunning = v; }
 void AppletLauncher::setAppHasForeground(bool v)    { m_appHasForeground = v; }
-void AppletLauncher::setSuspendedTitleId(uint64_t v){ m_suspendedTitleId = v; }
+void AppletLauncher::setSuspendedTitleId(uint64_t v){ m_suspendedTitleId = v; s_liveSuspendedTitleId = v; }
 
 void AppletLauncher::setStartupStatus(uint64_t suspendedTitleId, bool appRunning) {
     m_suspendedTitleId = suspendedTitleId;
     m_appRunning       = appRunning;
+    s_liveSuspendedTitleId = suspendedTitleId;
+    s_liveAppRunning       = appRunning;
     m_appHasForeground = false;
     if (!appRunning && !suspendedTitleId) restoreHbmenu(); // nothing open: no homebrew session to keep
     DebugLog::log("[launcher] startup status: suspended=0x%016lX running=%d",

@@ -206,8 +206,8 @@ bool AppConfig::save() const {
     j["cursorMotionMode"] = std::clamp(cursorMotionMode, 0, 1);
     j["homenxGlassEffects"] = glassEffects;
     j["homenxSidebarOrder"] = sidebarOrder;
-    j["homenxLButton"] = std::clamp(lButton, 0, 2);
-    j["homenxRButton"] = std::clamp(rButton, 0, 2);
+    j["homenxLButton"] = std::clamp(lButton, 0, 5);
+    j["homenxRButton"] = std::clamp(rButton, 0, 5);
     j["homenxCustomButtonPath"] = customButtonPath;
     j["homenxCustomButtonIcon"] = customButtonIcon;
     j["homenxNextendoPath"] = nextendoPath;

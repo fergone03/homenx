@@ -727,7 +727,7 @@ Software	Programas	Programas	Программы	Logiciels	Programme	Programmi	�
 Style	Estilo	Estilo	Стиль	Apparence	Stil	Stile	スタイル	样式
 Wallpaper	Fondo de pantalla	Papel de parede	Обои	Fond d'écran	Hintergrundbild	Sfondo	壁紙	壁纸
 Top bar	Barra superior	Barra superior	Верхняя панель	Barre du haut	Obere Leiste	Barra superiore	上部バー	顶部栏
-TV			ТВ				テレビ	电视
+TV	TV		ТВ				テレビ	电视
 Security	Seguridad	Segurança	Безопасность	Sécurité	Sicherheit	Sicurezza	セキュリティ	安全
 Playing game	Juego abierto	Jogo aberto	Запущенная игра	Jeu en cours	Laufendes Spiel	Gioco in corso	プレイ中のゲーム	正在玩的游戏
 Background music	Música de fondo	Música de fundo	Фоновая музыка	Musique de fond	Hintergrundmusik	Musica di sottofondo	BGM	背景音乐
@@ -782,3 +782,14 @@ It couldn't be sent. It's on the SD card: HomeNX-bug-report.zip	No se pudo envia
 Homebrew Menu	Menú Homebrew	Menu Homebrew	Меню Homebrew	Menu Homebrew 	Homebrew-Menü	Menu homebrew	Homebrewメニュー	Homebrew 菜单
 Edit game	Editar juego	Editar jogo	Редактировать игру	Modifier le jeu	Spiel bearbeiten	Modifica gioco	ゲームを編集	编辑游戏
 Change media	Cambiar media	Alterar mídia	Изменить медиа	Changer les médias	Medien ändern	Cambia media	メディアを変更	更改媒体
+Resume	Reanudar							
+Play	Jugar							
+Open	Abrir							
+Get	Descargar							
+Options	Opciones							
+Details	Detalles							
+Info	Información							
+Select	Seleccionar							
+Yes	Sí							
+No	No							
+Wi-Fi	Wi-Fi							

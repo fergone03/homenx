@@ -119,6 +119,7 @@ public:
     // deep idle the background, cursor and icons stand still.
     bool wantsFullRate() const override;
     bool supportsDeepIdle() const override;
+    bool isLocked() const override;
     void onIdleDeep(bool deep) override;
 
     nxui::Widget* focusRoot() override;
@@ -233,6 +234,21 @@ private:
     void openNroPicker(const std::string& title, const std::string& current, std::string noneLabel,
                        std::function<void(const std::string&)> choose);
     void openHomePagesPicker();
+    void loadCardsPagesConfig();
+    bool saveCardsPagesConfig();
+    void ensureHomebrewCatalogLoaded();
+    std::vector<int> visibleCardsPages() const;
+    std::string cardsPageName(int pageId) const;
+    GridModel buildCardsPageModel(int pageId);
+    void applyEffectivePageLayout(int appCount);
+    void switchToCardsPage(int pageId, bool showBanner = true, bool landOnLastSubpage = false);
+    void cycleCardsPage(int dir = 1, bool landOnLastSubpage = false);
+    void openCardsPagesManager(nxui::Widget* returnFocus = nullptr);
+    void createNewCardsPage(std::uint64_t initialTitleId = 0);
+    void openEditCardsCustomPage(int customIdx, nxui::Widget* returnFocus = nullptr);
+    void openCardsCustomPageApps(int customIdx, nxui::Widget* returnFocus = nullptr);
+    void openGameCardsPagesPicker(std::uint64_t titleId, const std::string& title);
+    void openGameLocalIconPicker(std::uint64_t titleId, const std::string& title);
     void showDiagnostics();
     void openReturnTimings();
     void openNews();
@@ -885,4 +901,21 @@ private:
     std::string m_hintSignature;
     static constexpr float kReturnFadeInDur = 0.22f;
     static constexpr float kTutorialStartupFadeDur = 0.34f;
+
+    struct CardsCustomPage {
+        std::string name;
+        std::vector<std::string> titles;
+    };
+    bool m_cardsPagesLoaded = false;
+    int m_cardsPage = 0; // 0=Games, 1=Homebrew, 3=Media, 4..=customPages[pageId-4]
+    std::vector<int> m_cardsPageOrder = {0, 1, 2, 3};
+    std::vector<int> m_cardsHiddenPages;
+    std::vector<CardsCustomPage> m_cardsCustomPages;
+    std::vector<std::string> m_cardsGamesIn, m_cardsGamesOut, m_cardsMediaIn, m_cardsMediaOut;
+    std::set<std::string> m_cardsHiddenCards;
+    std::vector<std::string> m_cardsOrderGames, m_cardsOrderHomebrew, m_cardsOrderMedia;
+    std::map<std::string, std::string> m_cardsNames;
+    std::vector<AppEntry> m_homebrewCatalogEntries;
+    mutable std::mutex m_nroPathMutex;
+    std::map<std::uint64_t, std::string> m_nroPathById;
 };

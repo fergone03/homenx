@@ -83,6 +83,9 @@ private:
     static constexpr float kSlideDist = 80.f; // pixels to slide up when hiding
     bool m_wallpaperLoaded = false;
     std::string m_wallpaperFor; // the lock screen picture it was loaded for
+    bool m_clockOutline = false;
+    bool m_battOutline = false;
+    bool m_hintOutline = false;
 
     // Input debounce for A button
     float m_lastPressTime = 0.f;

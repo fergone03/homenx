@@ -86,7 +86,6 @@ static Result setAirplaneModeSetting(bool enableAirplaneMode) {
 #endif
 
 static constexpr float kPanelWidth  = 440.f;
-static constexpr float kPanelHeight = 652.f;
 static constexpr float kPanelTop    = 16.f;
 static constexpr float kPanelMarginRight = 20.f;
 static constexpr float kPlaylistWidth = 300.f;
@@ -111,12 +110,14 @@ static constexpr float kStatusY = kTitleY + kTitleLineH + kTitleBreath;
 static constexpr float kMusicY = kStatusY + kStatusH + kWidgetGap;
 static constexpr float kMusicH = 136.f;
 static constexpr float kBgmY = kMusicY + kMusicH + kWidgetGap;
-static constexpr float kSfxY = kBgmY + kSliderItemH + kWidgetGap;
+// Music UI removed from Quick Settings: SFX sits right under the hardware status card.
+static constexpr float kSfxY = kStatusY + kStatusH + kWidgetGap;
 static constexpr float kBrightnessY = kSfxY + kSliderItemH + kWidgetGap;
 static constexpr float kAirplaneY = kBrightnessY + kSliderItemH + kWidgetGap;
 static constexpr float kWifiY = kAirplaneY + kToggleH + kWidgetGap;
 // Power row sits where the old section title was — same gap as every other widget.
 static constexpr float kPowerBtnY = kWifiY + kToggleH + kWidgetGap;
+static constexpr float kPanelHeight = kPowerBtnY + kPowerBtnH + 18.f;
 
 static constexpr float kMusicControlsY = 30.f;
 static constexpr float kMusicControlsH = 44.f;
@@ -1202,7 +1203,7 @@ void QuickSettingsOverlay::setupNavigationActions() {
             return;
         }
         int next = static_cast<int>(m_selectedItem) - 1;
-        if (next < 0)
+        if (next < static_cast<int>(ItemIndex::SfxVolume))
             next = static_cast<int>(ItemIndex::Count) - 1;
         m_selectedItem = static_cast<ItemIndex>(next);
         updateCursorTarget();
@@ -1267,8 +1268,8 @@ void QuickSettingsOverlay::setupNavigationActions() {
             return;
         }
         int next = static_cast<int>(m_selectedItem) + 1;
-        if (next >= static_cast<int>(ItemIndex::Count))
-            next = 0;
+        if (next >= static_cast<int>(ItemIndex::Count) || next < static_cast<int>(ItemIndex::SfxVolume))
+            next = static_cast<int>(ItemIndex::SfxVolume);
         m_selectedItem = static_cast<ItemIndex>(next);
         updateCursorTarget();
         if (m_callbacks.onNavigateSfx) m_callbacks.onNavigateSfx();
@@ -1525,126 +1526,14 @@ void QuickSettingsOverlay::setupNavigationActions() {
         togglePlaylistArtVisible();
     });
 
-    // HomeNX: R opens Quick Settings, so R also closes it; L is Play/Pause.
+    // HomeNX: R opens Quick Settings, so R also closes it. Music controls are disabled.
     addAction(static_cast<uint64_t>(nxui::Button::R), [this]() {
         if (!m_active) return;
-        if (m_coverFullscreen) {
-            closeCoverFullscreen();
-            return;
-        }
-        if (m_playlistReorderMode) {
-            cancelPlaylistReorder();
-            return;
-        }
-        if (m_playlistOpen) {
-            closePlaylist();
-            return;
-        }
         if (m_callbacks.onClose) {
             m_callbacks.onClose();
         } else {
             hide();
         }
-    });
-
-    // Media shortcuts while Quick Settings is open (home ZL/ZR/R stay page/sort).
-    addAction(static_cast<uint64_t>(nxui::Button::ZL), [this]() {
-        if (!m_active || m_playlistReorderMode) return;
-        if (m_callbacks.onMusicPrev) m_callbacks.onMusicPrev();
-        if (m_callbacks.onNavigateSfx) m_callbacks.onNavigateSfx();
-        syncMusicFromCallbacks();
-        if (m_playlistOpen)
-            syncPlaylistToPlayingTrack(true);
-        else
-            updateCursorTarget();
-    });
-    addAction(static_cast<uint64_t>(nxui::Button::ZR), [this]() {
-        if (!m_active || m_playlistReorderMode) return;
-        if (m_callbacks.onMusicNext) m_callbacks.onMusicNext();
-        if (m_callbacks.onNavigateSfx) m_callbacks.onNavigateSfx();
-        syncMusicFromCallbacks();
-        if (m_playlistOpen)
-            syncPlaylistToPlayingTrack(true);
-        else
-            updateCursorTarget();
-    });
-    addAction(static_cast<uint64_t>(nxui::Button::L), [this]() {
-        if (!m_active || m_playlistReorderMode) return;
-        if (m_callbacks.onMusicPlayPause) m_callbacks.onMusicPlayPause();
-        if (m_callbacks.onActivateSfx) m_callbacks.onActivateSfx();
-        syncMusicFromCallbacks();
-        updateCursorTarget();
-    });
-
-    // + / Start toggles playlist (side sheet, or fullscreen sheet when in cover FS).
-    addAction(static_cast<uint64_t>(nxui::Button::Plus), [this]() {
-        if (!m_active) return;
-        if (m_coverFullscreen) {
-            toggleCoverFsPlaylist();
-            return;
-        }
-        if (m_playlistReorderMode) {
-            cancelPlaylistReorder();
-            return;
-        }
-        if (m_playlistOpen) {
-            if (m_playlistFocusParked) {
-                m_playlistFocusParked = false;
-                m_playlistEyeFocused = false;
-                m_playlistArtFocused = false;
-                updateCursorTarget();
-                if (m_callbacks.onNavigateSfx) m_callbacks.onNavigateSfx();
-                return;
-            }
-            closePlaylist();
-            return;
-        }
-        openPlaylist();
-        if (m_callbacks.onActivateSfx) m_callbacks.onActivateSfx();
-    });
-
-    // Select (−): open cover fullscreen from QS; while fullscreen, close it
-    // (Plus still toggles the playlist sheet). Home layout toggle is blocked
-    // while QS is active.
-    addAction(static_cast<uint64_t>(nxui::Button::Minus), [this]() {
-        if (!m_active) return;
-        if (m_coverFullscreen) {
-            closeCoverFullscreen();
-            return;
-        }
-        if (m_playlistReorderMode) return;
-        if (!m_playlistArtVisible)
-            m_playlistArtVisible = true;
-        if (!m_playlistOpen)
-            openPlaylist();
-        m_playlistFocusParked = false;
-        m_playlistEyeFocused = false;
-        m_playlistArtFocused = true;
-        if (m_coverTex.valid()) {
-            openCoverFullscreen();
-        } else if (hasPlaylistCover()) {
-            // Texture uploads on next paint — open as soon as it lands.
-            m_coverFullscreenPending = true;
-            if (m_callbacks.onActivateSfx) m_callbacks.onActivateSfx();
-        }
-    });
-
-    // L3 cycles repeat mode; R3 toggles shuffle.
-    addAction(static_cast<uint64_t>(nxui::Button::LStick), [this]() {
-        if (!m_active || m_playlistReorderMode) return;
-        if (m_callbacks.onMusicCycleRepeat) m_callbacks.onMusicCycleRepeat();
-        if (m_callbacks.onActivateSfx) m_callbacks.onActivateSfx();
-        syncMusicFromCallbacks();
-        if (!m_coverFullscreen)
-            updateCursorTarget();
-    });
-    addAction(static_cast<uint64_t>(nxui::Button::RStick), [this]() {
-        if (!m_active || m_playlistReorderMode) return;
-        if (m_callbacks.onMusicToggleShuffle) m_callbacks.onMusicToggleShuffle();
-        if (m_callbacks.onActivateSfx) m_callbacks.onActivateSfx();
-        syncMusicFromCallbacks();
-        if (!m_coverFullscreen)
-            updateCursorTarget();
     });
 }
 
@@ -1668,19 +1557,14 @@ void QuickSettingsOverlay::show() {
     m_animProgress = 0.f;
     setVisible(true);
     setFocusable(true);
-    m_selectedItem = ItemIndex::MusicTransport;
+    m_selectedItem = ItemIndex::SfxVolume;
     m_selectedMusicControl = MusicControl::PlayPause;
     m_selectedPower = PowerAction::Sleep;
     m_statusPollTimer = 0.f;
     closePlaylist();
     m_playlistAnim = 0.f;
 
-    // L3/R3 are music shortcuts here — don't let Input's gyro pointer steal them.
-    if (m_input)
-        m_input->setVirtualPointerShortcutsEnabled(false);
-
     refreshHardwareStatus();
-    refreshMusicState();
     updateCursorTarget();
     DebugLog::log("[quicksettings] shown");
 }
@@ -2349,30 +2233,7 @@ void QuickSettingsOverlay::handleTouch(nxui::Input& input) {
             // fall through to normal panel controls.
         }
 
-        if (computeMusicCardRect().contains(tx, ty)) {
-            nxui::Rect progressHit = computeProgressTrackRect();
-            progressHit = {progressHit.x - 8.f, progressHit.y - 12.f,
-                           progressHit.width + 16.f, progressHit.height + 24.f};
-            if (progressHit.contains(tx, ty) && m_music.durationSeconds > 0.05f) {
-                m_selectedItem = ItemIndex::MusicProgress;
-                m_draggingProgress = true;
-                seekFromProgressX(tx);
-                updateCursorTarget();
-                return;
-            }
-            m_selectedItem = ItemIndex::MusicTransport;
-            for (int i = 0; i < static_cast<int>(MusicControl::Count); ++i) {
-                auto ctrl = static_cast<MusicControl>(i);
-                if (computeMusicControlRect(ctrl).contains(tx, ty)) {
-                    m_selectedMusicControl = ctrl;
-                    activateMusicControl();
-                    updateCursorTarget();
-                    return;
-                }
-            }
-        }
-
-        for (auto item : {ItemIndex::Brightness, ItemIndex::BgmVolume, ItemIndex::SfxVolume}) {
+        for (auto item : {ItemIndex::Brightness, ItemIndex::SfxVolume}) {
             nxui::Rect track = computeSliderTrackRect(item);
             nxui::Rect hitArea = {track.x - 10.f, track.y - 14.f, track.width + 20.f, track.height + 28.f};
             if (hitArea.contains(tx, ty)) {
@@ -2381,8 +2242,7 @@ void QuickSettingsOverlay::handleTouch(nxui::Input& input) {
                 m_draggedSlider = item;
                 float val = std::clamp((tx - track.x) / track.width, 0.0f, 1.0f);
                 if (item == ItemIndex::Brightness) val = std::max(0.05f, val);
-                adjustSlider(item, val - ((item == ItemIndex::Brightness) ? m_brightness
-                    : (item == ItemIndex::BgmVolume ? m_bgmVolume : m_sfxVolume)),
+                adjustSlider(item, val - ((item == ItemIndex::Brightness) ? m_brightness : m_sfxVolume),
                     false);
                 updateCursorTarget();
                 return;
@@ -2834,117 +2694,6 @@ void QuickSettingsOverlay::render(nxui::Renderer& ren) {
         ren.drawCircle({knobX, track.y + track.height * 0.5f}, 9.5f,
                        nxui::Color(1.f, 1.f, 1.f, alpha));
     };
-
-    {
-        nxui::Rect musicCard = computeMusicCardRect();
-        ren.drawRoundedRect(musicCard, cardFill, 12.f);
-        ren.drawRoundedRectOutline(musicCard, neutralBorder, 12.f, 1.f);
-
-        if (m_smallFont) {
-            std::string np = m_music.nowPlaying.empty()
-                ? i18n.tr("quicksettings.music_idle", "Not playing")
-                : m_music.nowPlaying;
-            np = ellipsize(m_smallFont, np, musicCard.width - 24.f, 0.78f);
-            ren.drawText(np, {musicCard.x + 12.f, musicCard.y + 8.f},
-                         m_smallFont, primaryText, 0.78f);
-        }
-
-        for (int i = 0; i < static_cast<int>(MusicControl::Count); ++i) {
-            auto ctrl = static_cast<MusicControl>(i);
-            nxui::Rect btn = computeMusicControlRect(ctrl);
-            const bool focused = (m_selectedItem == ItemIndex::MusicTransport
-                && m_selectedMusicControl == ctrl
-                && (!m_playlistOpen || m_playlistFocusParked));
-            const bool activeMode =
-                (ctrl == MusicControl::Shuffle && m_music.shuffle)
-                || (ctrl == MusicControl::Repeat && m_music.repeat != MusicRepeatMode::Off)
-                || (ctrl == MusicControl::Playlist && m_playlistOpen)
-                || (ctrl == MusicControl::PlayPause && m_music.playing);
-
-            nxui::Color glassBase = lightMode
-                ? nxui::Color(0.98f, 0.99f, 1.f, 0.78f)
-                : (m_theme
-                    ? m_theme->panelHighlight.withAlpha(0.14f)
-                    : nxui::Color(1.f, 1.f, 1.f, 0.12f));
-            if (activeMode && !focused) {
-                glassBase = cursorColor.withAlpha((lightMode ? 0.18f : 0.22f));
-            }
-            nxui::Color glassBorder = focused
-                ? cursorColor.withAlpha(0.95f * alpha)
-                : (lightMode
-                    ? nxui::Color(0.08f, 0.10f, 0.14f, 0.16f * alpha)
-                    : nxui::Color(1.f, 1.f, 1.f, 0.22f * alpha));
-            nxui::Color glassHighlight = lightMode
-                ? nxui::Color(1.f, 1.f, 1.f, 0.55f * alpha)
-                : (m_theme
-                    ? m_theme->panelHighlight.withAlpha(0.18f * alpha)
-                    : nxui::Color(1.f, 1.f, 1.f, 0.16f * alpha));
-
-            ren.drawFrostedInset(btn, glassBase.withAlpha(glassBase.a * alpha),
-                                 glassBorder, glassHighlight, 12.f, 1.f);
-
-            if (focused) {
-                ren.drawRoundedRectOutline(btn, cursorColor.withAlpha(0.9f * alpha), 12.f, 1.6f);
-            }
-
-            nxui::Color iconCol = focused ? primaryText
-                : (activeMode ? primaryText : mutedText);
-            if (ctrl == MusicControl::Shuffle && m_music.shuffle)
-                iconCol = cursorColor;
-            if (ctrl == MusicControl::Repeat && m_music.repeat != MusicRepeatMode::Off)
-                iconCol = cursorColor;
-            drawMusicControlIcon(ren, ctrl, m_music, btn, iconCol.withAlpha(alpha));
-        }
-
-        // Progress / scrub bar between transport and volume.
-        {
-            nxui::Rect track = computeProgressTrackRect();
-            const bool focused = (m_selectedItem == ItemIndex::MusicProgress
-                && (!m_playlistOpen || m_playlistFocusParked));
-            const float radius = track.height * 0.5f;
-
-            if (m_smallFont) {
-                std::string left = formatTrackTime(m_music.positionSeconds);
-                std::string right = m_music.durationSeconds > 0.05f
-                    ? formatTrackTime(m_music.durationSeconds)
-                    : "--:--";
-                // Same side inset + dim as Music (BGM) title / percent.
-                const float labelY = musicCard.y + kMusicProgressLabelY;
-                const float leftX = musicCard.x + kMusicCardLabelSidePad;
-                ren.drawText(left, {leftX, labelY}, m_smallFont, secondaryText, kSliderLabelScale);
-                nxui::Vec2 rsz = m_smallFont->measure(right);
-                ren.drawText(right,
-                             {musicCard.x + musicCard.width - kMusicCardLabelSidePad
-                                  - rsz.x * kSliderLabelScale,
-                              labelY},
-                             m_smallFont, secondaryText, kSliderLabelScale);
-            }
-
-            ren.drawRoundedRect(track, lightMode
-                ? nxui::Color(0.12f, 0.14f, 0.18f, 0.18f * alpha)
-                : nxui::Color(0.05f, 0.08f, 0.12f, 0.75f * alpha), radius);
-            float progress = 0.f;
-            if (m_music.durationSeconds > 0.05f)
-                progress = std::clamp(m_music.positionSeconds / m_music.durationSeconds, 0.f, 1.f);
-            float fillW = std::max(progress > 0.f ? 8.f : 0.f, track.width * progress);
-            if (fillW > 0.f) {
-                ren.drawRoundedRect({track.x, track.y, fillW, track.height},
-                                   cursorColor.withAlpha(0.85f * alpha), radius);
-            }
-            if (m_music.durationSeconds > 0.05f) {
-                ren.drawCircle({track.x + fillW, track.y + track.height * 0.5f},
-                               focused ? 10.5f : 9.5f,
-                               nxui::Color(1.f, 1.f, 1.f, alpha));
-            }
-            if (focused)
-                ren.drawRoundedRectOutline(
-                    {track.x - 4.f, track.y - 6.f, track.width + 8.f, track.height + 12.f},
-                    cursorColor.withAlpha(0.7f * alpha), 8.f, 1.4f);
-        }
-    }
-
-    drawSlider(ItemIndex::BgmVolume, i18n.tr("quicksettings.bgm_volume", "Music (BGM)"),
-               m_bgmVolume, nxui::Color(0.68f, 0.45f, 0.95f, 1.f));
 
     drawSlider(ItemIndex::SfxVolume, i18n.tr("quicksettings.sfx_volume", "Sound Effects"),
                m_sfxVolume, nxui::Color(0.18f, 0.82f, 0.55f, 1.f));

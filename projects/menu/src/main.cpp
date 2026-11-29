@@ -162,6 +162,7 @@ extern "C" void __appInit(void) {
     lblInitialize();
     splInitialize();
     accountInitialize(AccountServiceType_System);
+    apmInitialize();
 
     {
         SetSysFirmwareVersion fw = {};
@@ -202,6 +203,7 @@ extern "C" void __appExit(void) {
     __nx_win_exit();
 
     nsExit();
+    apmExit();
     accountExit();
     splExit();
     lblExit();
@@ -227,10 +229,51 @@ extern "C" void __appExit(void) {
 static constexpr const char* kResolutionFile = "sdmc:/config/SwitchU/resolution.txt";
 static constexpr const char* kResolutionTry = "sdmc:/config/SwitchU/resolution.try";
 
-static void chooseResolution() {
+static bool wantsTv1080() {
     std::string want;
     std::getline(std::ifstream(kResolutionFile), want);
-    if (want.rfind("1080", 0) != 0) return;
+    return want.rfind("1080", 0) == 0;
+}
+
+static void armResolutionTryHook() {
+    std::ofstream(kResolutionTry) << "1";
+    nxui::GpuDevice::setFirstFrameHook([] {
+        std::error_code err;
+        std::filesystem::remove(kResolutionTry, err);
+    });
+}
+
+struct DockProbe {
+    bool docked = false;
+    int opMode = 0;
+    int perfMode = -1;
+    int cradle = -1;
+};
+
+static DockProbe probeDockedState(bool opModeMsgSeen) {
+    DockProbe p{};
+    p.opMode = static_cast<int>(appletGetOperationMode());
+    ApmPerformanceMode perf = ApmPerformanceMode_Normal;
+    const bool hasPerf = R_SUCCEEDED(apmGetPerformanceMode(&perf));
+    if (hasPerf) p.perfMode = static_cast<int>(perf);
+    u8 cradle = 0;
+    const bool hasCradle = R_SUCCEEDED(appletGetCradleStatus(&cradle));
+    if (hasCradle) p.cradle = static_cast<int>(cradle);
+
+    if (opModeMsgSeen) {
+        p.docked = (p.opMode == AppletOperationMode_Console);
+    } else if (hasPerf) {
+        p.docked = (perf == ApmPerformanceMode_Boost);
+    } else if (hasCradle) {
+        p.docked = (cradle != 0);
+    } else {
+        p.docked = (p.opMode == AppletOperationMode_Console);
+    }
+    return p;
+}
+
+static void chooseResolution() {
+    if (!wantsTv1080()) return;
     std::error_code ec;
     if (std::filesystem::exists(kResolutionTry, ec)) {
         std::filesystem::remove(kResolutionTry, ec);
@@ -238,14 +281,12 @@ static void chooseResolution() {
         DebugLog::log("[menu] 1080p never showed a frame last time: 720p, and the setting is off");
         return;
     }
-    if (appletGetOperationMode() != AppletOperationMode_Console) return; // the console's own screen is 720p
-    std::ofstream(kResolutionTry) << "1";
+    const DockProbe probe = probeDockedState(false);
+    if (!probe.docked) return; // the console's own screen is 720p
+    armResolutionTryHook();
     nxui::GpuDevice::setResolution(1920, 1080);
-    nxui::GpuDevice::setFirstFrameHook([] {
-        std::error_code err;
-        std::filesystem::remove(kResolutionTry, err);
-    });
-    DebugLog::log("[menu] 1920x1080 (on the TV)");
+    DebugLog::log("[menu] 1920x1080 (on the TV: op=%d perf=%d cradle=%d)",
+                  probe.opMode, probe.perfMode, probe.cradle);
 }
 
 static switchu::smi::MenuStartMode readStartMode() {
@@ -362,25 +403,48 @@ int main(int argc, char* argv[]) {
         app.shutdown();
 #else
         bool cardsFallback = false; // set below; the lambda reads it when it builds the activity
-        auto makeMenuActivity = [sysStatus, startMode, &cardsFallback](bool fromTutorial = false) -> std::unique_ptr<nxui::Activity> {
+        auto makeMenuActivity = [sysStatus, startMode, &cardsFallback](bool fromTutorial = false, bool liveSwitch = false) -> std::unique_ptr<nxui::Activity> {
             auto activity = std::make_unique<WiiUMenuApp>();
             activity->setCardsFallbackNotice(cardsFallback);
-            activity->setStartupStatus(sysStatus,
-                startMode == switchu::smi::MenuStartMode::AppletReturn);
-            activity->setBootStart(startMode == switchu::smi::MenuStartMode::StartupBoot);
-            activity->setWakeStart(startMode == switchu::smi::MenuStartMode::WakeUp);
+            auto status = sysStatus;
+            if (liveSwitch) {
+                status.suspended_app_id = AppletLauncher::liveSuspendedTitleId();
+                status.app_running = AppletLauncher::liveAppRunning();
+            }
+            activity->setStartupStatus(status,
+                !liveSwitch && startMode == switchu::smi::MenuStartMode::AppletReturn);
+            activity->setBootStart(!liveSwitch && startMode == switchu::smi::MenuStartMode::StartupBoot);
+            activity->setWakeStart(!liveSwitch && startMode == switchu::smi::MenuStartMode::WakeUp);
             activity->setTutorialStartupFade(fromTutorial);
+            return activity;
+        };
+        auto makeCardsActivity = [sysStatus, startMode](bool liveSwitch = false) -> std::unique_ptr<nxui::Activity> {
+            const uint64_t suspendedId = liveSwitch ? AppletLauncher::liveSuspendedTitleId() : sysStatus.suspended_app_id;
+            const bool appRunning = liveSwitch ? AppletLauncher::liveAppRunning() : sysStatus.app_running;
+            auto activity = std::make_unique<cards::CardsActivity>(suspendedId, appRunning,
+                !liveSwitch && startMode == switchu::smi::MenuStartMode::StartupBoot,
+                !liveSwitch && startMode == switchu::smi::MenuStartMode::AppletReturn);
+            activity->setWakeStart(!liveSwitch && startMode == switchu::smi::MenuStartMode::WakeUp);
             return activity;
         };
         AppConfig startupConfig;
         startupConfig.load();
-        // NXToggle's Home screen choice: CardsNX's card row instead of HomeNX's.
+        // NXToggle's Home screen choice: "cards" / "auto" uses CardsNX handheld and HomeNX (Wii U) docked,
+        // switching live on dock/undock; "cards-only" keeps CardsNX always; anything else keeps HomeNX.
         std::string homeStyle;
         std::getline(std::ifstream("sdmc:/config/SwitchU/frontend.txt"), homeStyle);
+        const bool cardsOnly = homeStyle.rfind("cards-only", 0) == 0;
+        const bool autoDockSwitch = !cardsOnly && (homeStyle.rfind("cards", 0) == 0 || homeStyle.rfind("auto", 0) == 0);
+        const DockProbe initialProbe = probeDockedState(false);
+        const bool initialHandheld = !initialProbe.docked;
+        DebugLog::log("[menu] initial dock state: docked=%d op=%d perf=%d cradle=%d style=\"%s\" auto=%d",
+                      initialProbe.docked ? 1 : 0, initialProbe.opMode, initialProbe.perfMode, initialProbe.cradle,
+                      homeStyle.c_str(), autoDockSwitch ? 1 : 0);
         // A CardsNX start that crashes is followed by a safe one; if that crashes too, HomeNX's
         // HOME until the console restarts, not a black screen that flickers for ever.
         // (The count is cleared once CardsNX has run a moment.)
-        bool useCards = homeStyle.rfind("cards", 0) == 0;
+        bool useCards = cardsOnly || (autoDockSwitch && initialHandheld);
+        bool cardsCrashBlocked = false;
         if (useCards) {
             const bool atBoot = startMode == switchu::smi::MenuStartMode::StartupBoot;
             std::error_code ec;
@@ -398,6 +462,7 @@ int main(int argc, char* argv[]) {
                     cards::startLogBegin(atBoot, fmt::format("=== start {} ({}), mode {} ===", starts + 1,
                                                              cards::g_safeStart ? "safe" : "normal", static_cast<u32>(startMode)));
             } else {
+                cardsCrashBlocked = true;
                 cards::startLogBegin(false, "=== the safe start crashed too: HomeNX's HOME instead ===");
                 cards::startLogEnd();
                 // Tell the user once: the counter goes past 2, so later starts stay on HomeNX's HOME silently.
@@ -407,17 +472,90 @@ int main(int argc, char* argv[]) {
                               starts, homeStyle.c_str(), (int)startMode);
             }
         }
+        bool currentIsCards = useCards;
         if (useCards) {
-            auto activity = std::make_unique<cards::CardsActivity>(sysStatus.suspended_app_id, sysStatus.app_running,
-                startMode == switchu::smi::MenuStartMode::StartupBoot,
-                startMode == switchu::smi::MenuStartMode::AppletReturn);
-            activity->setWakeStart(startMode == switchu::smi::MenuStartMode::WakeUp);
-            app.setActivity(std::move(activity));
+            app.setActivity(makeCardsActivity(false));
         }
-        else if (startupConfig.tutorialCompleted || startMode == switchu::smi::MenuStartMode::WakeUp)
-            app.setActivity(makeMenuActivity(false));
+        else if (startupConfig.tutorialCompleted || startMode == switchu::smi::MenuStartMode::WakeUp || autoDockSwitch)
+            app.setActivity(makeMenuActivity(false, false));
         else
-            app.setActivity(std::make_unique<TutorialActivity>(makeMenuActivity));
+            app.setActivity(std::make_unique<TutorialActivity>([&makeMenuActivity](bool fromTutorial) {
+                return makeMenuActivity(fromTutorial, false);
+            }));
+
+        {
+            bool stableDocked = initialProbe.docked;
+            bool opModeMsgSeen = false;
+            bool tv1080Setting = wantsTv1080();
+            float modeStableSec = 0.f;
+            float probeCooldown = 0.f;
+            DockProbe lastProbe = initialProbe;
+            app.setOnTick([&app, &currentIsCards, &makeCardsActivity, &makeMenuActivity,
+                           autoDockSwitch, cardsCrashBlocked,
+                           stableDocked, opModeMsgSeen, tv1080Setting,
+                           modeStableSec, probeCooldown, lastProbe](float dt) mutable {
+                // Drain AM applet messages so libnx updates g_appletOperationMode on OperationModeChanged.
+                u32 msg = 0;
+                while (R_SUCCEEDED(appletGetMessage(&msg))) {
+                    if (msg == AppletMessage_ExitRequest) {
+                        DebugLog::log("[menu] applet ExitRequest received");
+                        app.requestExit();
+                        return;
+                    }
+                    if (msg == AppletMessage_OperationModeChanged) {
+                        opModeMsgSeen = true;
+                        probeCooldown = 0.f;
+                    }
+                    appletProcessMessage(msg);
+                }
+
+                if (nxui::Application::takeResolutionChanged()) {
+                    tv1080Setting = wantsTv1080();
+                    probeCooldown = 0.f;
+                }
+
+                if (app.isActivityLocked()) {
+                    modeStableSec = 0.f;
+                    return;
+                }
+
+                probeCooldown -= dt;
+                if (probeCooldown <= 0.f) {
+                    probeCooldown = 0.10f;
+                    lastProbe = probeDockedState(opModeMsgSeen);
+                }
+
+                if (lastProbe.docked != stableDocked) {
+                    modeStableSec += dt;
+                    if (modeStableSec >= 0.25f) {
+                        stableDocked = lastProbe.docked;
+                        modeStableSec = 0.f;
+                        tv1080Setting = wantsTv1080();
+                    }
+                } else {
+                    modeStableSec = 0.f;
+                }
+
+                const bool wantCards = (autoDockSwitch && !cardsCrashBlocked) ? !stableDocked : currentIsCards;
+                const bool want1080 = stableDocked && tv1080Setting;
+                const int targetW = want1080 ? 1920 : nxui::GpuDevice::FB_WIDTH;
+                const int targetH = want1080 ? 1080 : nxui::GpuDevice::FB_HEIGHT;
+                const bool resChanged = (targetW != app.gpu().width() || targetH != app.gpu().height());
+                const bool frontendChanged = (wantCards != currentIsCards);
+                if (!frontendChanged && !resChanged) return;
+
+                if (resChanged) {
+                    if (want1080) armResolutionTryHook();
+                    app.requestFramebufferResolution(targetW, targetH);
+                }
+                currentIsCards = wantCards;
+                DebugLog::log("[menu] live switch -> %s (%dx%d, docked=%d op=%d perf=%d cradle=%d msg=%d)",
+                              wantCards ? "CardsNX" : "HomeNX", targetW, targetH,
+                              stableDocked ? 1 : 0, lastProbe.opMode, lastProbe.perfMode, lastProbe.cradle,
+                              opModeMsgSeen ? 1 : 0);
+                app.requestActivity(wantCards ? makeCardsActivity(true) : makeMenuActivity(false, true));
+            });
+        }
         DebugLog::log("[menu] app.initialize...");
         try {
             if (app.initialize()) {

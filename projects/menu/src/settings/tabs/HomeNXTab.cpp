@@ -1,6 +1,7 @@
 #include "TabBuilders.hpp"
 #include "core/FontChoice.hpp"
 #include "core/PointerSetting.hpp"
+#include <nxui/Application.hpp>
 #include <nxui/core/I18n.hpp>
 #include <algorithm>
 #include <filesystem>
@@ -134,6 +135,16 @@ SettingsScreen::Tab settings::tabs::HomeNXTab::build(SettingsScreen& screen) {
     }
     {
         SettingItem it;
+        it.label = i18n.tr("settings.homenx.custom_pages", "Custom pages (CardsNX)");
+        it.buttonLabel = i18n.tr("button.open", "Open");
+        it.description = i18n.tr("settings.homenx.custom_pages_desc",
+            "Switch, create, rename or edit custom pages shared with CardsNX (Games, Homebrew, Party games, Coop, Coches...).");
+        it.type = ItemType::Action;
+        it.onChange = [&screen](SettingItem&) { if (screen.m_customPagesCb) screen.m_customPagesCb(); };
+        t.items.push_back(std::move(it));
+    }
+    {
+        SettingItem it;
         it.label = i18n.tr("settings.homenx.order", "Sidebar buttons");
         it.type = ItemType::Section;
         t.items.push_back(std::move(it));
@@ -184,8 +195,10 @@ SettingsScreen::Tab settings::tabs::HomeNXTab::build(SettingsScreen& screen) {
         it.description = i18n.tr("settings.homenx.shoulder_desc", "What it opens on HOME");
         it.type = ItemType::Selector;
         it.options = {i18n.tr("sidebar.discord", "Discord"), i18n.tr("quicksettings.hint_shortcut", "Quick Settings"),
-                      i18n.tr("sidebar.none", "None")};
-        it.intVal = which == 0 ? screen.m_lButton : screen.m_rButton;
+                      i18n.tr("sidebar.none", "None"), i18n.tr("settings.homenx.switch_page", "Next page"),
+                      i18n.tr("settings.homenx.prev_page", "Previous page"),
+                      i18n.tr("settings.homenx.custom_pages", "Custom pages")};
+        it.intVal = std::clamp(which == 0 ? screen.m_lButton : screen.m_rButton, 0, 5);
         it.onChange = [&screen, which](SettingItem& self) {
             (which == 0 ? screen.m_lButton : screen.m_rButton) = self.intVal;
             if (screen.m_shoulderCb) screen.m_shoulderCb(screen.m_lButton, screen.m_rButton);
@@ -313,12 +326,14 @@ SettingsScreen::Tab settings::tabs::HomeNXTab::build(SettingsScreen& screen) {
             "for the console. Handheld is always 720p. It changes the next time HOME opens.");
         it.type = ItemType::Toggle;
         it.boolVal = want.rfind("1080", 0) == 0;
+        it.anim01 = it.boolVal ? 1.f : 0.f;
         it.onChange = [](SettingItem& self) {
             std::error_code err;
             if (self.boolVal)
                 std::ofstream(kResolution) << "1080";
             else
                 std::filesystem::remove(kResolution, err);
+            nxui::Application::notifyResolutionChanged();
         };
         t.items.push_back(std::move(it));
     }

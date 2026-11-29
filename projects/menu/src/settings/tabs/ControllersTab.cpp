@@ -2,6 +2,7 @@
 #include <nxui/core/I18n.hpp>
 #include <switch.h>
 #include <algorithm>
+#include <string>
 
 SettingsScreen::Tab settings::tabs::ControllersTab::build(SettingsScreen& screen) {
     (void)screen;
@@ -13,16 +14,58 @@ SettingsScreen::Tab settings::tabs::ControllersTab::build(SettingsScreen& screen
     t.name = i18n.tr("settings.tabs.controllers", "Controllers");
 
     {
+        int wirelessCount = 0;
+        const bool handheld = (hidGetNpadStyleSet(HidNpadIdType_Handheld) & HidNpadStyleTag_NpadHandheld) != 0;
+        for (int i = 0; i < 8; ++i) {
+            const u32 st = hidGetNpadStyleSet(static_cast<HidNpadIdType>(HidNpadIdType_No1 + i));
+            if (st != 0) ++wirelessCount;
+        }
+        std::string status;
+        if (wirelessCount > 0) {
+            status = std::to_string(wirelessCount) + " "
+                + (wirelessCount == 1
+                    ? i18n.tr("settings.controllers.connected_one", "controller connected")
+                    : i18n.tr("settings.controllers.connected_many", "controllers connected"));
+            if (handheld)
+                status += " + " + i18n.tr("settings.controllers.handheld_mode", "Handheld");
+        } else if (handheld) {
+            status = i18n.tr("settings.controllers.handheld_mode", "Handheld");
+        } else {
+            status = i18n.tr("settings.controllers.none_connected", "No controllers connected");
+        }
+        SettingItem info;
+        info.label = i18n.tr("settings.controllers.active_controllers", "Connected Controllers");
+        info.type = ItemType::Info;
+        info.infoText = status;
+        t.items.push_back(std::move(info));
+    }
+
+    {
         SettingItem it;
         it.label = i18n.tr("settings.controllers.pairing", "Change Grip/Order");
         it.buttonLabel = i18n.tr("button.open", "Open");
         it.description = i18n.tr(
             "settings.controllers.pairing_desc",
-            "Pair a wireless controller: press its SYNC button.");
+            "Open the Nintendo Switch controller screen to add, pair, or reorder controllers.");
         it.type = ItemType::Action;
         it.onChange = [&screen](SettingItem&) {
             if (screen.m_controllerPairingCb)
                 screen.m_controllerPairingCb();
+        };
+        t.items.push_back(std::move(it));
+    }
+
+    {
+        SettingItem it;
+        it.label = i18n.tr("settings.controllers.quick_pair", "Pair Controller (Quick SYNC)");
+        it.buttonLabel = i18n.tr("button.open", "Open");
+        it.description = i18n.tr(
+            "settings.controllers.quick_pair_desc",
+            "Pair a wireless controller directly by pressing its SYNC button.");
+        it.type = ItemType::Action;
+        it.onChange = [&screen](SettingItem&) {
+            if (screen.m_controllerQuickPairCb)
+                screen.m_controllerQuickPairCb();
         };
         t.items.push_back(std::move(it));
     }

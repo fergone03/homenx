@@ -541,6 +541,8 @@ void WiiUMenuApp::bindEditActions(GlossyIcon* icon) {
 }
 
 void WiiUMenuApp::enterEditMode() {
+    if (m_openFolderId == 0 && m_cardsPagesLoaded && m_cardsPage != 0)
+        return;
     auto* cur = focusManager().current();
     if (!isEditableIcon(cur))
         return;
@@ -1687,6 +1689,21 @@ void WiiUMenuApp::wireGlobalActions() {
             openQuickSettings();
             return;
         }
+        if (choice == 3) {
+            if (m_openFolderId == 0)
+                cycleCardsPage(+1, false);
+            return;
+        }
+        if (choice == 4) {
+            if (m_openFolderId == 0)
+                cycleCardsPage(-1, false);
+            return;
+        }
+        if (choice == 5) {
+            if (m_openFolderId == 0)
+                openCardsPagesManager(nullptr);
+            return;
+        }
         if (choice != 0) return;
         const bool toAlert = m_discordBanner && m_discordBanner->shown() && m_bannerIsDiscord;
         openDiscordPanel();
@@ -1708,15 +1725,18 @@ void WiiUMenuApp::wireGlobalActions() {
     // HomeNX: no sort-order button (it was on R, then L).
 
     // The grid holds the open folder's model, so paging works inside a folder too.
+    // On HOME, ZL/ZR cross seamlessly into the previous/next CardsNX page when at the first/last sub-page.
     root.addAction(static_cast<uint64_t>(nxui::Button::ZL), [this]() {
         if (m_navigator.route() != switchu::navigation::Route::Home || focusRoot() != &rootBox())
             return;
-        flipPage(-1);
+        if (!flipPage(-1) && m_openFolderId == 0 && !m_editMode && m_cardsPagesLoaded)
+            cycleCardsPage(-1, true);
     });
     root.addAction(static_cast<uint64_t>(nxui::Button::ZR), [this]() {
         if (m_navigator.route() != switchu::navigation::Route::Home || focusRoot() != &rootBox())
             return;
-        flipPage(+1);
+        if (!flipPage(+1) && m_openFolderId == 0 && !m_editMode && m_cardsPagesLoaded)
+            cycleCardsPage(+1, false);
     });
     root.addAction(static_cast<uint64_t>(nxui::Button::Y), [this]() {
         if ((m_contextMenu && m_contextMenu->isActive()) ||
@@ -1825,8 +1845,8 @@ void WiiUMenuApp::showGameContextMenu(GlossyIcon* icon) {
     game.icon = icon->texture();
     game.gameCard = icon->isGameCard();
     game.suspended = m_launcher.isAppSuspended(titleId);
-    game.canMove = m_openFolderId == 0;
-    game.canResize = m_openFolderId == 0;
+    game.canMove = m_openFolderId == 0 && (!m_cardsPagesLoaded || m_cardsPage == 0);
+    game.canResize = m_openFolderId == 0 && (!m_cardsPagesLoaded || m_cardsPage == 0);
     const auto currentSize = gameGridSize(titleId, AppLayoutMode::Grid);
     game.sizeIndex = currentSize == switchu::widgets::WidgetSize{2, 2}
         ? 2 : (currentSize == switchu::widgets::WidgetSize{2, 1} ? 1 : 0);
@@ -1861,6 +1881,12 @@ void WiiUMenuApp::showGameContextMenu(GlossyIcon* icon) {
         }
         enterEditMode();
         m_audio.playSfx(Sfx::Activate);
+    });
+    m_gameOptions->onCustomPages([this, titleId, title]() {
+        openGameCardsPagesPicker(titleId, title);
+    });
+    m_gameOptions->onCustomLocalIcon([this, titleId, title]() {
+        openGameLocalIconPicker(titleId, title);
     });
     m_gameOptions->onResize([this, titleId](int sizeIndex) {
         const switchu::widgets::WidgetSize requested = sizeIndex == 2

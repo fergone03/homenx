@@ -71,6 +71,34 @@ void GameOptionsScreen::buildTabs() {
         data.items.push_back(std::move(rename));
     }
 
+    {
+        SettingItem pages;
+        pages.label = i18n.tr("game.custom_pages", "Custom pages");
+        pages.buttonLabel = i18n.tr("button.choose", "Choose");
+        pages.description = i18n.tr("game.custom_pages_desc",
+            "Add or remove this software from your custom pages (shared with CardsNX), or create a new page.");
+        pages.type = ItemType::Action;
+        pages.onChange = [this](SettingItem&) { if (m_customPagesCb) m_customPagesCb(); };
+        data.items.push_back(std::move(pages));
+    }
+
+    {
+        SettingItem localIcon;
+        localIcon.label = i18n.tr("game.custom_icon", "Custom icon (SD / .ico)");
+        localIcon.buttonLabel = i18n.tr("button.choose", "Choose");
+        if (m_game.hasIconArt) {
+            localIcon.secondaryButtonLabel = i18n.tr("button.clear_x", "×");
+            localIcon.onSecondary = [this](SettingItem&) {
+                if (m_clearArtworkCb) m_clearArtworkCb(ArtworkKind::Icon);
+            };
+        }
+        localIcon.description = i18n.tr("game.custom_icon_desc",
+            "Choose a .ico, .png or .jpg image from sdmc:/config/CardsNX/my-pictures/ or sdmc:/switch/SwitchU/custom_icons/.");
+        localIcon.type = ItemType::Action;
+        localIcon.onChange = [this](SettingItem&) { if (m_customLocalIconCb) m_customLocalIconCb(); };
+        data.items.push_back(std::move(localIcon));
+    }
+
     if (m_game.canMove) {
         SettingItem move;
         move.label = i18n.tr("game.move_title", "Move software");

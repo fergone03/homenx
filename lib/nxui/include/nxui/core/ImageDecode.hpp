@@ -88,12 +88,35 @@ inline uint8_t* fitSide(uint8_t* data, int& w, int& h, int maxSide) {
     return scaled;
 }
 
+// Decode Windows .ico (embedded PNG or uncompressed BMP DIB) into RGBA8.
+inline uint8_t* decodeIcoMemory(const uint8_t* bytes, size_t size, int maxSide, int& w, int& h);
+
 // RGBA8 at most maxSide per side, or nullptr. Free the result with std::free.
 inline uint8_t* decodeFile(const char* path, int maxSide, int& w, int& h) {
     int ch = 0;
     w = h = 0;
-    if (!path || !stbi_info(path, &w, &h, &ch)) {
-        std::printf("[Texture] stbi_load FAILED: %s\n", path ? path : "?");
+    if (!path) return nullptr;
+    if (!stbi_info(path, &w, &h, &ch)) {
+        // Fallback for Windows .ico files (stb_image does not decode .ico).
+        if (std::FILE* f = std::fopen(path, "rb")) {
+            std::fseek(f, 0, SEEK_END);
+            const long sz = std::ftell(f);
+            std::fseek(f, 0, SEEK_SET);
+            if (sz >= 6 && sz <= 16 * 1024 * 1024) {
+                uint8_t* buf = static_cast<uint8_t*>(std::malloc(static_cast<size_t>(sz)));
+                if (buf) {
+                    const size_t got = std::fread(buf, 1, static_cast<size_t>(sz), f);
+                    std::fclose(f);
+                    uint8_t* ico = decodeIcoMemory(buf, got, maxSide, w, h);
+                    std::free(buf);
+                    if (ico) return ico;
+                    std::printf("[Texture] stbi_load FAILED: %s\n", path);
+                    return nullptr;
+                }
+            }
+            std::fclose(f);
+        }
+        std::printf("[Texture] stbi_load FAILED: %s\n", path);
         return nullptr;
     }
     if (!sizeAllowed(w, h, path)) return nullptr;
@@ -114,6 +137,10 @@ inline uint8_t* decodeMemory(const uint8_t* bytes, size_t size, int maxSide, int
     int ch = 0;
     w = h = 0;
     if (!bytes || size == 0 || size > 0x7FFFFFFF) return nullptr;
+    if (size >= 6 && bytes[0] == 0 && bytes[1] == 0 && bytes[2] == 1 && bytes[3] == 0) {
+        if (uint8_t* ico = decodeIcoMemory(bytes, size, maxSide, w, h))
+            return ico;
+    }
     if (!stbi_info_from_memory(bytes, (int)size, &w, &h, &ch)) return nullptr;
     if (!sizeAllowed(w, h, "(in memory)")) return nullptr;
     BigDecode one(w, h); // until shrunk below
@@ -124,6 +151,132 @@ inline uint8_t* decodeMemory(const uint8_t* bytes, size_t size, int maxSide, int
         return nullptr;
     }
     return fitSide(data, w, h, maxSide);
+}
+
+inline uint8_t* decodeIcoMemory(const uint8_t* bytes, size_t size, int maxSide, int& w, int& h) {
+    w = h = 0;
+    if (!bytes || size < 6) return nullptr;
+    if (bytes[0] != 0 || bytes[1] != 0 || bytes[2] != 1 || bytes[3] != 0) return nullptr;
+    auto rd16 = [](const uint8_t* p) -> uint16_t {
+        return static_cast<uint16_t>(p[0] | (static_cast<uint16_t>(p[1]) << 8));
+    };
+    auto rd32 = [](const uint8_t* p) -> uint32_t {
+        return static_cast<uint32_t>(p[0])
+             | (static_cast<uint32_t>(p[1]) << 8)
+             | (static_cast<uint32_t>(p[2]) << 16)
+             | (static_cast<uint32_t>(p[3]) << 24);
+    };
+    const uint16_t count = rd16(bytes + 4);
+    if (count == 0 || size < 6u + static_cast<size_t>(count) * 16u) return nullptr;
+
+    // Pick the largest / highest-bpp image in the icon directory.
+    int bestIdx = -1;
+    uint64_t bestScore = 0;
+    for (uint16_t i = 0; i < count; ++i) {
+        const uint8_t* e = bytes + 6u + static_cast<size_t>(i) * 16u;
+        const uint32_t ew = e[0] == 0 ? 256u : e[0];
+        const uint32_t eh = e[1] == 0 ? 256u : e[1];
+        const uint16_t bpp = rd16(e + 6);
+        const uint32_t imgSize = rd32(e + 8);
+        const uint32_t imgOff = rd32(e + 12);
+        if (imgSize < 8 || static_cast<uint64_t>(imgOff) + imgSize > size) continue;
+        const uint64_t score = static_cast<uint64_t>(ew) * eh * 64u + (bpp ? bpp : 32u);
+        if (bestIdx < 0 || score > bestScore) {
+            bestIdx = i;
+            bestScore = score;
+        }
+    }
+    if (bestIdx < 0) return nullptr;
+
+    const uint8_t* entry = bytes + 6u + static_cast<size_t>(bestIdx) * 16u;
+    const uint32_t imgSize = rd32(entry + 8);
+    const uint32_t imgOff = rd32(entry + 12);
+    const uint8_t* img = bytes + imgOff;
+
+    // Embedded PNG (standard for 256x256 Vista+ .ico files).
+    static constexpr uint8_t kPngSig[8] = {0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A};
+    if (imgSize >= 8 && std::memcmp(img, kPngSig, 8) == 0) {
+        int ch = 0;
+        if (!stbi_info_from_memory(img, static_cast<int>(imgSize), &w, &h, &ch)) return nullptr;
+        if (!sizeAllowed(w, h, "(ico png)")) return nullptr;
+        BigDecode one(w, h);
+        uint8_t* data = stbi_load_from_memory(img, static_cast<int>(imgSize), &w, &h, &ch, 4);
+        if (!data) return nullptr;
+        return fitSide(data, w, h, maxSide);
+    }
+
+    // Uncompressed BITMAPINFOHEADER DIB (32/24/8/4/1 bpp + optional 1-bit AND mask).
+    if (imgSize < 40) return nullptr;
+    const uint32_t hdrSize = rd32(img);
+    if (hdrSize < 40 || hdrSize > imgSize) return nullptr;
+    const int32_t biW = static_cast<int32_t>(rd32(img + 4));
+    const int32_t biH = static_cast<int32_t>(rd32(img + 8));
+    const uint16_t bpp = rd16(img + 14);
+    const uint32_t comp = rd32(img + 16);
+    const uint32_t clrUsed = rd32(img + 32);
+    if (comp != 0 || biW <= 0 || biH == 0) return nullptr;
+    const bool topDown = biH < 0;
+    const int iw = biW;
+    const int ih = std::abs(biH) / 2;
+    if (iw <= 0 || ih <= 0 || iw > 1024 || ih > 1024) return nullptr;
+    if (bpp != 32 && bpp != 24 && bpp != 8 && bpp != 4 && bpp != 1) return nullptr;
+
+    const uint32_t palEntries = (bpp <= 8) ? (clrUsed ? clrUsed : (1u << bpp)) : 0u;
+    const size_t palOff = hdrSize;
+    const size_t xorOff = palOff + static_cast<size_t>(palEntries) * 4u;
+    const size_t xorStride = ((static_cast<size_t>(iw) * bpp + 31u) / 32u) * 4u;
+    const size_t andStride = ((static_cast<size_t>(iw) + 31u) / 32u) * 4u;
+    if (xorOff + xorStride * static_cast<size_t>(ih) > imgSize) return nullptr;
+    const bool hasAnd = (xorOff + xorStride * static_cast<size_t>(ih) + andStride * static_cast<size_t>(ih)) <= imgSize;
+    const uint8_t* palette = img + palOff;
+    const uint8_t* xorBits = img + xorOff;
+    const uint8_t* andBits = xorBits + xorStride * static_cast<size_t>(ih);
+
+    uint8_t* rgba = static_cast<uint8_t*>(std::malloc(static_cast<size_t>(iw) * ih * 4u));
+    if (!rgba) return nullptr;
+
+    bool anyAlpha = false;
+    for (int y = 0; y < ih; ++y) {
+        const int srcY = topDown ? y : (ih - 1 - y);
+        const uint8_t* row = xorBits + static_cast<size_t>(srcY) * xorStride;
+        const uint8_t* aRow = hasAnd ? (andBits + static_cast<size_t>(srcY) * andStride) : nullptr;
+        for (int x = 0; x < iw; ++x) {
+            uint8_t r = 0, g = 0, b = 0, a = 255;
+            if (bpp == 32) {
+                b = row[x * 4 + 0]; g = row[x * 4 + 1]; r = row[x * 4 + 2]; a = row[x * 4 + 3];
+                if (a != 0) anyAlpha = true;
+            } else if (bpp == 24) {
+                b = row[x * 3 + 0]; g = row[x * 3 + 1]; r = row[x * 3 + 2];
+            } else {
+                uint32_t idx = 0;
+                if (bpp == 8) idx = row[x];
+                else if (bpp == 4) idx = (x & 1) ? (row[x >> 1] & 0x0Fu) : (row[x >> 1] >> 4);
+                else idx = (row[x >> 3] >> (7 - (x & 7))) & 1u;
+                if (idx < palEntries) {
+                    b = palette[idx * 4 + 0]; g = palette[idx * 4 + 1]; r = palette[idx * 4 + 2];
+                }
+            }
+            if (bpp != 32 && aRow) {
+                const bool masked = ((aRow[x >> 3] >> (7 - (x & 7))) & 1u) != 0;
+                if (masked) a = 0;
+            }
+            uint8_t* dst = rgba + (static_cast<size_t>(y) * iw + x) * 4u;
+            dst[0] = r; dst[1] = g; dst[2] = b; dst[3] = a;
+        }
+    }
+    if (bpp == 32 && !anyAlpha && hasAnd) {
+        for (int y = 0; y < ih; ++y) {
+            const int srcY = topDown ? y : (ih - 1 - y);
+            const uint8_t* aRow = andBits + static_cast<size_t>(srcY) * andStride;
+            for (int x = 0; x < iw; ++x) {
+                const bool masked = ((aRow[x >> 3] >> (7 - (x & 7))) & 1u) != 0;
+                rgba[(static_cast<size_t>(y) * iw + x) * 4u + 3] = masked ? 0 : 255;
+            }
+        }
+    }
+    w = iw;
+    h = ih;
+    return fitSide(rgba, w, h, maxSide);
 }
 
 } // namespace nxui::image

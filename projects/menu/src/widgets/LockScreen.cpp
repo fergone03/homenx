@@ -142,9 +142,18 @@ int wallpaperMaxSide(nxui::GpuDevice& gpu, const std::string& path) {
 void LockScreen::loadWallpaper(nxui::GpuDevice& gpu, nxui::Renderer& renderer) {
     if (m_wallpaperLoaded) return;
     m_wallpaper = nxui::Texture{};
+    m_clockOutline = m_battOutline = m_hintOutline = false;
     m_wallpaperFor = switchu::lockpicture::get(); // Settings > HomeNX > Lock screen picture first
     auto load = [&](const std::string& path) {
-        return m_wallpaper.loadFromFile(gpu, renderer, path, wallpaperMaxSide(gpu, path));
+        if (path.empty()) return false;
+        int w = 0, h = 0;
+        std::uint8_t* px = nxui::image::decodeFile(path.c_str(), wallpaperMaxSide(gpu, path), w, h);
+        if (!px) return false;
+        switchu::lockpicture::analyzeBrightnessZones(px, w, h, m_clockOutline, m_battOutline, m_hintOutline);
+        const bool ok = m_wallpaper.loadFromPixels(gpu, renderer, px, w, h);
+        std::free(px);
+        if (!ok) m_clockOutline = m_battOutline = m_hintOutline = false;
+        return ok;
     };
     // Kept while locked and unlocked: show() at wake reloads it synchronously, so
     // letting it go at unlock would put a decode in front of every wake.
@@ -246,6 +255,21 @@ void LockScreen::onRender(nxui::Renderer& renderer) {
     }
     renderer.drawRect({0.f, yOffset, 1280.f, 720.f}, nxui::Color(0.015f, 0.02f, 0.04f, m_wallpaper.valid() ? 0.25f : 0.40f));
 
+    auto drawLockText = [&](const std::string& text, nxui::Vec2 pos, nxui::Font* font,
+                            const nxui::Color& color, float scale, bool outline) {
+        if (outline) {
+            const nxui::Color stroke(0.f, 0.f, 0.f, color.a);
+            static constexpr float kOff[8][2] = {
+                {-1.f, -1.f}, {0.f, -1.f}, {1.f, -1.f},
+                {-1.f,  0.f},              {1.f,  0.f},
+                {-1.f,  1.f}, {0.f,  1.f}, {1.f,  1.f}
+            };
+            for (const auto& o : kOff)
+                renderer.drawText(text, {pos.x + o[0], pos.y + o[1]}, font, stroke, scale);
+        }
+        renderer.drawText(text, pos, font, color, scale);
+    };
+
     // Clock
     std::time_t now = std::time(nullptr);
     std::tm local{};
@@ -256,30 +280,30 @@ void LockScreen::onRender(nxui::Renderer& renderer) {
         std::strftime(timeText, sizeof(timeText), "%H:%M", &local);
         std::strftime(dateText, sizeof(dateText), "%A, %B %e", &local);
         const nxui::Vec2 timeSize = m_large->measure(timeText);
-        renderer.drawText(timeText, {(1280.f - timeSize.x * 2.2f) * 0.5f, 180.f + yOffset}, m_large,
-                           nxui::Color::white(), 2.2f);
+        drawLockText(timeText, {(1280.f - timeSize.x * 2.2f) * 0.5f, 180.f + yOffset}, m_large,
+                     nxui::Color::white(), 2.2f, m_clockOutline);
         const nxui::Vec2 dateSize = m_small->measure(dateText);
-        renderer.drawText(dateText, {(1280.f - dateSize.x) * 0.5f, 292.f + yOffset}, m_small,
-                           nxui::Color(1.f, 1.f, 1.f, 0.92f), 1.f);
+        drawLockText(dateText, {(1280.f - dateSize.x) * 0.5f, 292.f + yOffset}, m_small,
+                     nxui::Color(1.f, 1.f, 1.f, 0.92f), 1.f, m_clockOutline);
     }
 
     switchu::battery_drawing::drawBattery(renderer, {1160.f, 40.f + yOffset, 42.f, 22.f},
                                          m_batteryPercent, m_batteryCharging, m_fade);
     if (m_small && m_batteryPercent >= 0) {
         const std::string percent = std::to_string(m_batteryPercent) + "%";
-        renderer.drawText(percent, {1085.f, 36.f + yOffset}, m_small, nxui::Color::white(), 0.85f);
+        drawLockText(percent, {1085.f, 36.f + yOffset}, m_small, nxui::Color::white(), 0.85f, m_battOutline);
     }
     // The password: its dots where the prompt was (entering it, or making it).
     if (m_pwSet || m_setup) {
         const std::string title = m_pw.prompt();
         const nxui::Vec2 ts = m_small->measure(title);
-        renderer.drawText(title, {(1280.f - ts.x) * 0.5f, 420.f + yOffset}, m_small,
-                          m_pw.wrong > 0.f ? nxui::Color(1.f, 0.55f, 0.5f, 1.f) : nxui::Color::white(), 1.f);
+        drawLockText(title, {(1280.f - ts.x) * 0.5f, 420.f + yOffset}, m_small,
+                     m_pw.wrong > 0.f ? nxui::Color(1.f, 0.55f, 0.5f, 1.f) : nxui::Color::white(), 1.f, m_clockOutline);
         switchu::lockpw::drawDots(renderer, m_pw, 500.f + yOffset, 1.f, m_time);
         const std::string hint = m_setup ? "A Done    B Clear (again to stop)" : "B Clear";
         const nxui::Vec2 hs = m_small->measure(hint);
-        renderer.drawText(hint, {(1280.f - hs.x * 0.85f) * 0.5f, 560.f + yOffset}, m_small,
-                          nxui::Color(1.f, 1.f, 1.f, 0.7f), 0.85f);
+        drawLockText(hint, {(1280.f - hs.x * 0.85f) * 0.5f, 560.f + yOffset}, m_small,
+                     nxui::Color(1.f, 1.f, 1.f, 0.7f), 0.85f, m_clockOutline);
     } else
     // --- Single-press unlock prompt ---------------------------------------
     {

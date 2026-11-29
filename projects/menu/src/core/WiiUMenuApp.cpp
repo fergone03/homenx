@@ -995,6 +995,7 @@ bool WiiUMenuApp::onCreate() {
             DebugLog::log("[widgets] recent activity duration could not be saved");
     }
     loadCustomNames();
+    loadCardsPagesConfig();
     nxui::GlassPanel::setPerformanceMode(!m_config.glassEffects);
     app().input().setPointerMode(static_cast<nxui::Input::PointerMode>(pointersetting::read()));
     m_appLoader.setPendingTransform([this](std::vector<PendingApp>& apps) {
@@ -1231,6 +1232,10 @@ void WiiUMenuApp::onDestroy() {
     m_accessibility.shutdown();
 }
 
+bool WiiUMenuApp::isLocked() const {
+    return m_lockScreen && m_lockScreen->isActive();
+}
+
 void WiiUMenuApp::loadResources() {
     // HomeNX: the console's own fonts for what DejaVu Sans doesn't have (Japanese,
     // Chinese, Korean, Nintendo symbols), so names and messages show in full.
@@ -1271,6 +1276,27 @@ void WiiUMenuApp::loadResources() {
 
     DebugLog::log("[init] loadResources: application catalog");
     m_appLoader.load(m_model, m_iconStreamer);
+    m_iconStreamer.setIconDataLoader([this](std::uint64_t titleId) -> std::vector<std::uint8_t> {
+        if ((titleId >> 56) == 0xFF) {
+            std::string path;
+            {
+                std::lock_guard<std::mutex> lock(m_nroPathMutex);
+                auto it = m_nroPathById.find(titleId);
+                if (it != m_nroPathById.end()) path = it->second;
+            }
+            if (!path.empty()) return readHomebrewIcon(path);
+            return {};
+        }
+        return AppListLoader::loadIconData(titleId);
+    });
+    if (m_cardsPagesLoaded && m_cardsPage >= 0) {
+        m_model = buildRootFolderModel();
+        std::vector<std::uint64_t> ids;
+        ids.reserve((size_t)std::max(0, m_model.count()));
+        for (int i = 0; i < m_model.count(); ++i)
+            ids.push_back(m_model.at(i).isApplication() ? m_model.at(i).titleId : 0);
+        m_iconStreamer.reconcileTitleIds(ids);
+    }
     DebugLog::log("[init] loadResources: done");
 }
 
@@ -1845,16 +1871,44 @@ void WiiUMenuApp::loadNextProfile() {
         if (R_SUCCEEDED(accountProfileGet(&profile, &userData, &base)))
             entry.nickname = base.nickname;
 
-        u32 imgSize = 0;
-        if (R_SUCCEEDED(accountProfileGetImageSize(&profile, &imgSize)) && imgSize > 0) {
-            std::vector<uint8_t> imgBuf(imgSize);
-            u32 realSize = 0;
-            if (R_SUCCEEDED(accountProfileLoadImage(&profile, imgBuf.data(), imgSize, &realSize))
-                    && realSize > 0) {
+        const std::string uidHex = accountUidToHex(uid);
+        auto trySdAvatar = [&](const std::string& stem) -> bool {
+            if (stem.empty()) return false;
+            std::error_code ec;
+            for (const char* ext : {".png", ".jpg", ".jpeg", ".ico"}) {
+                const std::string path = std::string("sdmc:/config/SwitchU/avatars/") + stem + ext;
+                if (!std::filesystem::is_regular_file(path, ec)) continue;
                 auto avatar = std::make_shared<nxui::Texture>();
-                if (avatar->loadFromMemory(app().gpu(), app().renderer(),
-                                           imgBuf.data(), realSize, 256))
+                if (avatar->loadFromFile(app().gpu(), app().renderer(), path, 256) && avatar->valid()) {
                     entry.avatar = std::move(avatar);
+                    DebugLog::log("[profiles] uid=%s loaded SD avatar %s", uidHex.c_str(), path.c_str());
+                    return true;
+                }
+            }
+            return false;
+        };
+
+        if (!trySdAvatar(uidHex) && !trySdAvatar(entry.nickname)) {
+            u32 imgSize = 0;
+            const Result szRc = accountProfileGetImageSize(&profile, &imgSize);
+            if (R_SUCCEEDED(szRc) && imgSize > 0) {
+                std::vector<uint8_t> imgBuf(imgSize);
+                u32 realSize = 0;
+                const Result ldRc = accountProfileLoadImage(&profile, imgBuf.data(), imgSize, &realSize);
+                if (R_SUCCEEDED(ldRc) && realSize > 0) {
+                    auto avatar = std::make_shared<nxui::Texture>();
+                    if (avatar->loadFromMemory(app().gpu(), app().renderer(),
+                                               imgBuf.data(), realSize, 256) && avatar->valid()) {
+                        entry.avatar = std::move(avatar);
+                        DebugLog::log("[profiles] uid=%s avatar OK (%u B)", uidHex.c_str(), realSize);
+                    } else {
+                        DebugLog::log("[profiles] uid=%s avatar decode/upload FAILED (%u B)", uidHex.c_str(), realSize);
+                    }
+                } else {
+                    DebugLog::log("[profiles] uid=%s accountProfileLoadImage rc=0x%X real=%u", uidHex.c_str(), ldRc, realSize);
+                }
+            } else {
+                DebugLog::log("[profiles] uid=%s accountProfileGetImageSize rc=0x%X size=%u", uidHex.c_str(), szRc, imgSize);
             }
         }
 
@@ -2023,7 +2077,19 @@ void WiiUMenuApp::reflowHomeGrid() {
     }
 
     m_model = std::move(rebuiltModel);
-    m_iconStreamer.setIconDataLoader(AppListLoader::loadIconData);
+    m_iconStreamer.setIconDataLoader([this](std::uint64_t titleId) -> std::vector<std::uint8_t> {
+        if ((titleId >> 56) == 0xFF) {
+            std::string path;
+            {
+                std::lock_guard<std::mutex> lock(m_nroPathMutex);
+                auto it = m_nroPathById.find(titleId);
+                if (it != m_nroPathById.end()) path = it->second;
+            }
+            if (!path.empty()) return readHomebrewIcon(path);
+            return {};
+        }
+        return AppListLoader::loadIconData(titleId);
+    });
     std::vector<uint64_t> reflowedTitleIds;
     reflowedTitleIds.reserve((size_t)std::max(0, m_model.count()));
     for (int i = 0; i < m_model.count(); ++i)
@@ -2371,6 +2437,12 @@ void WiiUMenuApp::composeRootPending(std::vector<PendingApp>& apps) {
 }
 
 GridModel WiiUMenuApp::buildRootFolderModel() {
+    if (m_cardsPagesLoaded && m_cardsPage >= 0) {
+        GridModel model = buildCardsPageModel(m_cardsPage);
+        if (m_appLayoutMode == AppLayoutMode::DynamicLine)
+            return compactDynamicLineEntries(model);
+        return model;
+    }
     normalizeWidgetPlacements();
     GridModel model;
     std::unordered_map<std::uint64_t, AppEntry> entries;
@@ -3690,28 +3762,47 @@ void WiiUMenuApp::showAddContextMenu(int targetSlot, const nxui::Rect& anchor) {
     auto& i18n = nxui::I18n::instance();
     if (!m_contextMenu->isActive())
         m_contextMenuReturnFocus = focusManager().current();
-    std::vector<ContextMenu::Item> items = {
-        {i18n.tr("folder.create", "Create new folder"),
-         [this, targetSlot]() {
-             m_contextMenu->hide();
-             createFolder(targetSlot);
-         }},
-        {i18n.tr("widget.create", "Create new widget"),
-         [this, targetSlot, anchor]() { showWidgetTypeMenu(targetSlot, anchor); }},
-    };
-    // HomeNX: page options. Deleting a page that has software on it moves
-    // that software to the end of the HOME menu (nothing is uninstalled).
-    if (m_grid && m_grid->totalPages() > 1) {
-        items.push_back({i18n.tr("page.delete_this", "Delete this page"), [this]() {
+    std::vector<ContextMenu::Item> items;
+    items.push_back({i18n.tr("pages.manage_cardsnx", "Pages (CardsNX)"), [this]() {
+        m_contextMenu->hide();
+        openCardsPagesManager(m_contextMenuReturnFocus);
+    }});
+    items.push_back({i18n.tr("pages.create_new", "Create new page"), [this]() {
+        m_contextMenu->hide();
+        createNewCardsPage(0);
+    }});
+    if (m_cardsPagesLoaded && m_cardsPage >= 4) {
+        const int customIdx = m_cardsPage - 4;
+        items.push_back({i18n.tr("pages.edit_apps", "Add / remove apps in this page"), [this, customIdx]() {
             m_contextMenu->hide();
-            m_audio.playSfx(Sfx::ConfirmPositive);
-            deleteCurrentPage();
+            openCardsCustomPageApps(customIdx, m_contextMenuReturnFocus);
         }});
-        items.push_back({i18n.tr("page.delete_unused", "Remove empty pages"), [this]() {
+        items.push_back({i18n.tr("pages.edit_this", "Rename / delete this page"), [this, customIdx]() {
             m_contextMenu->hide();
-            m_audio.playSfx(Sfx::ConfirmPositive);
-            deleteAllUnusedPages();
+            openEditCardsCustomPage(customIdx, m_contextMenuReturnFocus);
         }});
+    } else if (!m_cardsPagesLoaded || m_cardsPage == 0) {
+        items.push_back({i18n.tr("folder.create", "Create new folder"),
+                         [this, targetSlot]() {
+                             m_contextMenu->hide();
+                             createFolder(targetSlot);
+                         }});
+        items.push_back({i18n.tr("widget.create", "Create new widget"),
+                         [this, targetSlot, anchor]() { showWidgetTypeMenu(targetSlot, anchor); }});
+        // HomeNX: page options. Deleting a page that has software on it moves
+        // that software to the end of the HOME menu (nothing is uninstalled).
+        if (!m_cardsPagesLoaded && m_grid && m_grid->totalPages() > 1) {
+            items.push_back({i18n.tr("page.delete_this", "Delete this page"), [this]() {
+                m_contextMenu->hide();
+                m_audio.playSfx(Sfx::ConfirmPositive);
+                deleteCurrentPage();
+            }});
+            items.push_back({i18n.tr("page.delete_unused", "Remove empty pages"), [this]() {
+                m_contextMenu->hide();
+                m_audio.playSfx(Sfx::ConfirmPositive);
+                deleteAllUnusedPages();
+            }});
+        }
     }
     m_contextMenu->show(anchor, i18n.tr("options.title", "Options"), std::move(items));
     m_audio.playSfx(Sfx::ModalShow);
@@ -4384,6 +4475,13 @@ void WiiUMenuApp::activateApplication(GlossyIcon* source, AppEntry* entry,
                                       std::uint64_t titleId,
                                       const std::string& launchTitle) {
     if (!source || titleId == 0) return;
+    if (entry && !entry->nroPath.empty()) {
+        const std::string path = entry->nroPath;
+        leaveThen([this, path] {
+            m_launcher.launchNro(path, homebrewHostTitleId(), activeProfileUid(), /*applicationOnly=*/true);
+        });
+        return;
+    }
     if (m_launcher.isAppSuspended(titleId)) {
         resumeSuspendedApplication(titleId, launchTitle);
         return;
@@ -4862,7 +4960,9 @@ void WiiUMenuApp::buildGrid() {
     m_hudLeft->addChild(m_profileLock);
     m_hudLeft->addChild(m_bell);
 
-    loadProfiles(!m_fastReturnRequested);
+    // Always defer avatar GPU uploads past the first frame so live dock switch
+    // (CardsNX -> SwitchU) never uploads profile textures before swapchain acquire.
+    loadProfiles(false);
 
     m_titlePill = std::make_shared<TitlePillWidget>();
     m_titlePill->setPosition(0, 630.f);
@@ -6879,47 +6979,10 @@ std::vector<WiiUMenuApp::ActionHint> WiiUMenuApp::buildActionHints() {
         return hints;
 
     if (m_quickSettings && m_quickSettings->isActive()) {
-        if (m_quickSettings->isCoverFullscreen()) {
-            add(dpadGlyph(), i18n.tr("hint.navigate", "Navigate"));
-            add(buttonGlyph(nxui::Button::A), i18n.tr("hint.select", "Select"));
-            add(buttonGlyph(nxui::Button::ZL), i18n.tr("quicksettings.prev", "Prev"));
-            add(buttonGlyph(nxui::Button::ZR), i18n.tr("quicksettings.next", "Next"));
-            add(buttonGlyph(nxui::Button::L), i18n.tr("quicksettings.play_pause", "Play/Pause"));
-            add(buttonGlyph(nxui::Button::LStick), i18n.tr("quicksettings.repeat", "Repeat"));
-            add(buttonGlyph(nxui::Button::RStick), i18n.tr("quicksettings.shuffle", "Shuffle"));
-            add(buttonGlyph(nxui::Button::Plus),
-                i18n.tr("quicksettings.playlist", "Playlist"));
-            add(buttonGlyph(nxui::Button::B) + buttonGlyph(nxui::Button::Minus),
-                i18n.tr("hint.close", "Close"));
-            return hints;
-        }
-        if (m_quickSettings->isPlaylistReorderMode()) {
-            add(dpadGlyph(), i18n.tr("hint.move", "Move"));
-            add(buttonGlyph(nxui::Button::A), i18n.tr("hint.place", "Place"));
-            add(buttonGlyph(nxui::Button::B), i18n.tr("hint.cancel", "Cancel"));
-        } else if (m_quickSettings->isPlaylistOpen()) {
-            add(dpadGlyph(), i18n.tr("hint.navigate", "Navigate"));
-            add(buttonGlyph(nxui::Button::A), i18n.tr("hint.select", "Select"));
-            if (!m_quickSettings->hasAlbumFolders())
-                add(buttonGlyph(nxui::Button::Y), i18n.tr("hint.move", "Move"));
-            add(buttonGlyph(nxui::Button::X), i18n.tr("hint.artwork", "Art"));
-            add(buttonGlyph(nxui::Button::Plus), i18n.tr("quicksettings.playlist", "Playlist"));
-            if (m_quickSettings->isCoverFullscreen() == false)
-                add(buttonGlyph(nxui::Button::Minus), i18n.tr("hint.fullscreen", "Fullscreen"));
-            add(buttonGlyph(nxui::Button::B), i18n.tr("hint.back", "Back"));
-        } else {
-            add(dpadGlyph(), i18n.tr("hint.navigate", "Navigate"));
-            add(buttonGlyph(nxui::Button::A), i18n.tr("hint.select", "Select"));
-            add(buttonGlyph(nxui::Button::ZL), i18n.tr("quicksettings.prev", "Prev"));
-            add(buttonGlyph(nxui::Button::ZR), i18n.tr("quicksettings.next", "Next"));
-            add(buttonGlyph(nxui::Button::L), i18n.tr("quicksettings.play_pause", "Play/Pause"));
-            add(buttonGlyph(nxui::Button::Plus), i18n.tr("quicksettings.playlist", "Playlist"));
-            add(buttonGlyph(nxui::Button::Minus), i18n.tr("hint.fullscreen", "Fullscreen"));
-            add(buttonGlyph(nxui::Button::LStick), i18n.tr("quicksettings.repeat", "Repeat"));
-            add(buttonGlyph(nxui::Button::RStick), i18n.tr("quicksettings.shuffle", "Shuffle"));
-            add(buttonGlyph(nxui::Button::B) + buttonGlyph(nxui::Button::R),
-                i18n.tr("hint.close", "Close"));
-        }
+        add(dpadGlyph(), i18n.tr("hint.navigate", "Navigate"));
+        add(buttonGlyph(nxui::Button::A), i18n.tr("hint.select", "Select"));
+        add(buttonGlyph(nxui::Button::B) + buttonGlyph(nxui::Button::R),
+            i18n.tr("hint.close", "Close"));
         return hints;
     }
 
@@ -7021,10 +7084,15 @@ std::vector<WiiUMenuApp::ActionHint> WiiUMenuApp::buildActionHints() {
     if (m_openFolderId != 0)
         add(buttonGlyph(nxui::Button::B), i18n.tr("hint.back", "Back"));
     else {
-        // L and R: what Settings > HomeNX has them open (Discord, Quick Settings or nothing).
+        if (m_cardsPagesLoaded)
+            add(buttonGlyph(nxui::Button::ZL) + buttonGlyph(nxui::Button::ZR), i18n.tr("hint.pages", "Pages"));
+        // L and R: what Settings > HomeNX has them open.
         for (const auto& [button, choice] : {std::pair{nxui::Button::L, m_config.lButton}, std::pair{nxui::Button::R, m_config.rButton}}) {
             if (choice == 0 && m_discord.started()) add(buttonGlyph(button), i18n.tr("sidebar.discord", "Discord"));
             if (choice == 1) add(buttonGlyph(button), i18n.tr("quicksettings.hint_shortcut", "Quick Settings"));
+            if (choice == 3) add(buttonGlyph(button), m_cardsPagesLoaded ? cardsPageName(m_cardsPage) : i18n.tr("settings.homenx.switch_page", "Next page"));
+            if (choice == 4) add(buttonGlyph(button), i18n.tr("settings.homenx.prev_page", "Previous page"));
+            if (choice == 5) add(buttonGlyph(button), i18n.tr("settings.homenx.custom_pages", "Custom pages"));
         }
     }
 
@@ -7419,6 +7487,8 @@ bool WiiUMenuApp::currentPageEmpty() const {
 }
 
 bool WiiUMenuApp::deletePageAvailable() const {
+    if (m_openFolderId == 0 && m_cardsPagesLoaded)
+        return false;
     if (!currentPageEmpty() || !m_grid)
         return false;
     return m_grid->totalPages() > 1;

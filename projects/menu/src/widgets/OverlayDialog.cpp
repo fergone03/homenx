@@ -3,6 +3,8 @@
 #include <nxui/core/Renderer.hpp>
 #include <algorithm>
 #include <cstdint>
+#include <cstdio>
+#include <filesystem>
 #include <utility>
 #include <cmath>
 
@@ -227,13 +229,29 @@ bool OverlayDialog::loadUsers(nxui::GpuDevice& gpu, nxui::Renderer& ren) {
         entry.uid = uids[i];
         entry.nickname = base.nickname;
 
-        u32 imgSize = 0;
-        if (R_SUCCEEDED(accountProfileGetImageSize(&profile, &imgSize)) && imgSize > 0) {
-            std::vector<std::uint8_t> imgBuf(imgSize);
-            u32 realSize = 0;
-            if (R_SUCCEEDED(accountProfileLoadImage(&profile, imgBuf.data(), imgSize, &realSize))
-                && realSize > 0) {
-                entry.icon.loadFromMemory(gpu, ren, imgBuf.data(), realSize);
+        auto trySdAvatar = [&](const std::string& stem) -> bool {
+            if (stem.empty()) return false;
+            std::error_code ec;
+            for (const char* ext : {".png", ".jpg", ".jpeg", ".ico"}) {
+                const std::string path = std::string("sdmc:/config/SwitchU/avatars/") + stem + ext;
+                if (!std::filesystem::is_regular_file(path, ec)) continue;
+                if (entry.icon.loadFromFile(gpu, ren, path, 256) && entry.icon.valid())
+                    return true;
+            }
+            return false;
+        };
+        char uidHex[33] = {};
+        std::snprintf(uidHex, sizeof(uidHex), "%016llX%016llX",
+                      (unsigned long long)uids[i].uid[0], (unsigned long long)uids[i].uid[1]);
+        if (!trySdAvatar(uidHex) && !trySdAvatar(entry.nickname)) {
+            u32 imgSize = 0;
+            if (R_SUCCEEDED(accountProfileGetImageSize(&profile, &imgSize)) && imgSize > 0) {
+                std::vector<std::uint8_t> imgBuf(imgSize);
+                u32 realSize = 0;
+                if (R_SUCCEEDED(accountProfileLoadImage(&profile, imgBuf.data(), imgSize, &realSize))
+                    && realSize > 0) {
+                    entry.icon.loadFromMemory(gpu, ren, imgBuf.data(), realSize, 256);
+                }
             }
         }
 
@@ -333,16 +351,17 @@ void OverlayDialog::currentAccessibilityParts(std::string& context,
         context += (context.empty() ? "" : ". ") + m_message;
 
     if (m_mode == DialogMode::UserSelect) {
+        auto& i18n = nxui::I18n::instance();
         std::string name;
         if (m_selected >= 0 && m_selected < (int)m_users.size())
             name = m_users[(size_t)m_selected].nickname;
         if (name.empty())
-            name = "Profil " + std::to_string(m_selected + 1);
+            name = i18n.tr("accessibility.roles.profile", "Profile") + " " + std::to_string(m_selected + 1);
         summary = name;
         if (m_accessibilitySpeakPosition && !m_users.empty())
-            position = std::to_string(m_selected + 1) + " sur " + std::to_string((int)m_users.size());
+            position = std::to_string(m_selected + 1) + " " + i18n.tr("accessibility.context.of", "of") + " " + std::to_string((int)m_users.size());
         if (m_accessibilitySpeakHints)
-            summary += ". Gauche et droite pour changer de profil. A pour valider. B pour annuler.";
+            summary += ". " + i18n.tr("dialog.user_hint", "Left and right to change profile. A to confirm. B to cancel.");
         return;
     }
 
@@ -360,7 +379,7 @@ void OverlayDialog::currentAccessibilityParts(std::string& context,
         summary = labels[m_dateTimeField] + " " +
                   std::to_string(values[m_dateTimeField]);
         if (m_accessibilitySpeakPosition)
-            position = std::to_string(m_dateTimeField + 1) + " sur 5";
+            position = std::to_string(m_dateTimeField + 1) + " " + i18n.tr("accessibility.context.of", "of") + " 5";
         if (m_accessibilitySpeakHints)
             summary += ". " + i18n.tr(
                 "settings.system.manual_time_popup_hint",
@@ -369,6 +388,7 @@ void OverlayDialog::currentAccessibilityParts(std::string& context,
         return;
     }
 
+    auto& i18n = nxui::I18n::instance();
     std::string choice;
     if (m_selected >= 0 && m_selected < (int)m_buttons.size())
         choice = m_buttons[(size_t)m_selected].label;
@@ -376,10 +396,10 @@ void OverlayDialog::currentAccessibilityParts(std::string& context,
     if (!choice.empty())
         summary = choice;
     if (m_accessibilitySpeakPosition && !m_buttons.empty())
-        position = std::to_string(m_selected + 1) + " sur " + std::to_string((int)m_buttons.size());
+        position = std::to_string(m_selected + 1) + " " + i18n.tr("accessibility.context.of", "of") + " " + std::to_string((int)m_buttons.size());
     if (m_accessibilitySpeakHints) {
         if (!summary.empty()) summary += ". ";
-        summary += "Gauche et droite pour changer. A pour valider. B pour annuler.";
+        summary += i18n.tr("dialog.buttons_hint", "Left and right to choose. A to confirm. B to cancel.");
     }
 }
 

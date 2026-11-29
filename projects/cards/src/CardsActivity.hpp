@@ -67,6 +67,7 @@ public:
     // its own; the decorations (pulses, drifts) stand still in deep idle.
     bool wantsFullRate() const override;
     bool supportsDeepIdle() const override;
+    bool isLocked() const override { return m_locked; }
     nxui::Widget* focusRoot() override; // HomeNX's screens when one is open; else it reads the buttons itself
 
 private:
@@ -89,9 +90,8 @@ private:
     void updateStorage();
     void drawNotificationCard(nxui::Renderer& renderer);
     void notifyCard(std::string title, std::string message, std::string glyph = "news");
-    // The top bar's buttons, left to right.
-    enum Top { kTopMenu, kTopDiscord, kTopSort, kTopUser, kTopPlayers, kTopBell, kTopMusic, kTopPower, kTopGear,
-               kTopCount };
+    // The top bar's buttons, left to right (2 on each side of the centered pill).
+    enum Top { kTopMenu, kTopBell, kTopPower, kTopGear, kTopCount };
     struct Art {
         std::unique_ptr<nxui::Texture> card, bg, icon;
         ArtKind kind = ArtKind::Banner, bgKind = ArtKind::Banner, iconKind = ArtKind::Icon;
@@ -699,6 +699,7 @@ private:
     std::map<std::uint64_t, int> m_players; // Nextendo, by title
     int m_playersTotal = -1;                 // -1: not known yet
     nxui::Rect m_userHit{}, m_playersHit{};  // in the pill, for touch
+    float m_topX[kTopCount]{342.f, 427.f, 853.f, 938.f}; // dynamic top-bar circle centers
     std::future<bool> m_browserJob;          // BrowseNX downloading
 
     // Homebrew updates, found as the Homebrew Manager finds them (GitHub

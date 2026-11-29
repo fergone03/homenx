@@ -32,6 +32,8 @@ public:
     /// Rebuild SteamGridDB rows so × only appears when that kind has art.
     void refreshArtworkPresence(bool hasHero, bool hasLogo, bool hasIcon);
     void onMove(VoidCb cb) { m_moveCb = std::move(cb); }
+    void onCustomPages(VoidCb cb) { m_customPagesCb = std::move(cb); }
+    void onCustomLocalIcon(VoidCb cb) { m_customLocalIconCb = std::move(cb); }
     void onRename(VoidCb cb) { m_renameCb = std::move(cb); }
     void onResize(IntCb cb) { m_resizeCb = std::move(cb); }
     void onCloseSoftware(VoidCb cb) { m_closeSoftwareCb = std::move(cb); }
@@ -52,6 +54,8 @@ protected:
 private:
     GameInfo m_game;
     VoidCb m_moveCb;
+    VoidCb m_customPagesCb;
+    VoidCb m_customLocalIconCb;
     VoidCb m_renameCb;
     IntCb m_resizeCb;
     VoidCb m_closeSoftwareCb;

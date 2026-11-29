@@ -71,8 +71,9 @@ inline void setRotation(bool enabled) {
     else std::filesystem::remove(kRotatePath, ec);
 }
 
-// Choose at each lock, retaining the last usable picture if files were removed.
+// Choose sequentially at each lock (1 -> 2 -> ... -> N -> 1), retaining the last usable picture if files were removed.
 inline std::string next(std::uint64_t seed) {
+    (void)seed;
     const std::string previous = get();
     if (!rotationEnabled()) return previous;
     auto pictures = playlist();
@@ -81,10 +82,45 @@ inline std::string next(std::uint64_t seed) {
         return !std::filesystem::is_regular_file(path, ec);
     }), pictures.end());
     if (pictures.empty()) return previous;
-    if (pictures.size() > 1) pictures.erase(std::remove(pictures.begin(), pictures.end(), previous), pictures.end());
-    const std::string chosen = pictures[seed % pictures.size()];
+    size_t idx = 0;
+    auto it = std::find(pictures.begin(), pictures.end(), previous);
+    if (it != pictures.end())
+        idx = (static_cast<size_t>(it - pictures.begin()) + 1u) % pictures.size();
+    const std::string chosen = pictures[idx];
     set(chosen);
     return chosen;
+}
+
+// Compute whether lock screen text regions are bright enough to need a 1 px black outline.
+inline void analyzeBrightnessZones(const std::uint8_t* rgba, int w, int h,
+                                   bool& clockOutline, bool& battOutline, bool& hintOutline) {
+    clockOutline = battOutline = hintOutline = false;
+    if (!rgba || w <= 0 || h <= 0) return;
+    auto zoneBright = [&](float x0f, float y0f, float x1f, float y1f) -> bool {
+        const int x0 = std::clamp(static_cast<int>(w * x0f), 0, w - 1);
+        const int y0 = std::clamp(static_cast<int>(h * y0f), 0, h - 1);
+        const int x1 = std::clamp(static_cast<int>(w * x1f), x0 + 1, w);
+        const int y1 = std::clamp(static_cast<int>(h * y1f), y0 + 1, h);
+        const int step = std::max(1, std::min(x1 - x0, y1 - y0) / 32);
+        double sum = 0.0;
+        int total = 0, bright = 0;
+        for (int y = y0; y < y1; y += step) {
+            for (int x = x0; x < x1; x += step) {
+                const std::uint8_t* p = rgba + (static_cast<size_t>(y) * w + x) * 4u;
+                const float luma = (0.299f * p[0] + 0.587f * p[1] + 0.114f * p[2]) / 255.f;
+                sum += luma;
+                if (luma >= 0.68f) ++bright;
+                ++total;
+            }
+        }
+        if (total <= 0) return false;
+        const float avg = static_cast<float>(sum / total);
+        const float brightFrac = static_cast<float>(bright) / static_cast<float>(total);
+        return avg >= 0.50f || brightFrac >= 0.20f;
+    };
+    clockOutline = zoneBright(0.25f, 0.22f, 0.75f, 0.58f);
+    battOutline  = zoneBright(0.80f, 0.00f, 1.00f, 0.12f);
+    hintOutline  = zoneBright(0.30f, 0.82f, 0.70f, 0.96f);
 }
 
 // Where the Album is: the SD card's, and emuMMC's own when it runs one (its
