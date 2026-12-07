@@ -76,6 +76,8 @@ private:
     int pageCount() const { return kPageCount + static_cast<int>(m_settings.customPages.size()); }
     std::string pageName(int page) const;
     void rebuildCustomPages();
+    void seedCustomPages(); // config/CardsNX/page_seed.json, once
+    bool m_pagesSeeded = false;
     void openCustomPages();
     void openPagePicker();
     void editCustomPage(int page);

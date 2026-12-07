@@ -1,4 +1,5 @@
 #include "CardsActivity.hpp"
+#include "PageSeed.hpp"
 #include "GameCardPresentation.hpp"
 
 #include "social/NotificationLog.hpp"
@@ -10823,7 +10824,36 @@ std::string CardsActivity::pageName(int page) const {
         ? m_settings.customPages[static_cast<size_t>(index)].name : std::string();
 }
 
+void CardsActivity::seedCustomPages() {
+    static constexpr const char* kSeed = "sdmc:/config/CardsNX/page_seed.json";
+    if (m_pagesSeeded || m_pages[kGames].empty()) return;
+    m_pagesSeeded = true; // (one look per start)
+    if (!m_settings.customPages.empty()) return;
+    try {
+        std::ifstream in(kSeed);
+        if (!in) return;
+        const auto seed = nlohmann::json::parse(in);
+        in.close();
+        for (const auto& rule : seed) {
+            if (m_settings.customPages.size() >= Settings::kMaxCustomPages) break;
+            CustomPage page;
+            page.name = rule.at("name").get<std::string>();
+            const auto match = rule.at("match").get<std::vector<std::string>>();
+            for (const Game& game : m_pages[kGames])
+                if (seedMatches(forLookup(game).name, match)) page.titles.push_back(idText(game.id));
+            if (!page.name.empty() && !page.titles.empty()) m_settings.customPages.push_back(std::move(page));
+        }
+    } catch (...) { // a broken file makes no pages
+        m_settings.customPages.clear();
+    }
+    if (m_settings.customPages.empty()) return; // nothing matched: looked at again next start
+    m_settings.normalizePages();
+    m_settings.save();
+    std::rename(kSeed, "sdmc:/config/CardsNX/page_seed.done.json");
+}
+
 void CardsActivity::rebuildCustomPages() {
+    seedCustomPages();
     LibraryEdit edit(*this);
     // Collections reference the installed library. They never duplicate files
     // or remove a title from its original page.
