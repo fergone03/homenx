@@ -378,6 +378,8 @@ private:
     void applyTheme();
     void applyThemeResources(const ThemePreset& preset);
     void retryPendingBackgroundImage();
+    void loadHomeWallpapers();
+    std::string backgroundImagePathFor(const ThemePreset& preset) const;
     void applyUiLanguage();
     void rebuildThemeFromColors();
     ThemePreset buildEffectiveThemePreset();
@@ -811,6 +813,7 @@ private:
     std::string m_loadedRegularFontPath;
     std::string m_loadedSmallFontPath;
     std::string m_loadedGameCardPath;
+    std::string m_homeWallpaper; // the first of home_wallpapers.txt shown; "": the theme's own
     std::string m_loadedBackgroundImagePath;
     bool m_backgroundImageLoaded      = false;
     std::string m_pendingBackgroundImagePath;

@@ -91,7 +91,7 @@ private:
     void drawNotificationCard(nxui::Renderer& renderer);
     void notifyCard(std::string title, std::string message, std::string glyph = "news");
     // The top bar's buttons, left to right (2 on each side of the centered pill).
-    enum Top { kTopMenu, kTopBell, kTopPower, kTopGear, kTopCount };
+    enum Top { kTopMenu, kTopDiscord, kTopMusic, kTopBell, kTopPower, kTopGear, kTopCount };
     struct Art {
         std::unique_ptr<nxui::Texture> card, bg, icon;
         ArtKind kind = ArtKind::Banner, bgKind = ArtKind::Banner, iconKind = ArtKind::Icon;
@@ -705,7 +705,7 @@ private:
     std::map<std::uint64_t, int> m_players; // Nextendo, by title
     int m_playersTotal = -1;                 // -1: not known yet
     nxui::Rect m_userHit{}, m_playersHit{};  // in the pill, for touch
-    float m_topX[kTopCount]{342.f, 427.f, 853.f, 938.f}; // dynamic top-bar circle centers
+    float m_topX[kTopCount]{234.f, 319.f, 404.f, 876.f, 961.f, 1046.f}; // dynamic top-bar circle centers
     std::future<bool> m_browserJob;          // BrowseNX downloading
 
     // Homebrew updates, found as the Homebrew Manager finds them (GitHub

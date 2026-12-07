@@ -7798,6 +7798,8 @@ void CardsActivity::activateTop(int index) {
     press(0, index);
     switch (index) {
         case kTopMenu: openDots(); break;
+        case kTopDiscord: openDiscord(); break;
+        case kTopMusic: openMusic(); break;
         case kTopBell: openNotifications(); break;
         case kTopPower: openPower(); break;
         case kTopGear: openSettings(); break;
@@ -8230,10 +8232,8 @@ bool CardsActivity::handleTouch() {
     }
     if (y < 95.f) { // the top bar
         int hit = -1;
-        if (inCircle(m_topX[kTopMenu], kTopY, 40.f)) hit = kTopMenu;
-        else if (inCircle(m_topX[kTopBell], kTopY, 40.f)) hit = kTopBell;
-        else if (inCircle(m_topX[kTopPower], kTopY, 40.f)) hit = kTopPower;
-        else if (inCircle(m_topX[kTopGear], kTopY, 40.f)) hit = kTopGear;
+        for (int i = 0; i < kTopCount; ++i)
+            if (inCircle(m_topX[i], kTopY, 40.f)) { hit = i; break; }
         if (hit >= 0) {
             m_zone = Zone::Top;
             m_topSel = hit;
@@ -9570,16 +9570,33 @@ void CardsActivity::drawTopBar(nxui::Renderer& r, float a) {
 
     // 2 glass circles on each side hugging the centered pill with uniform 8 px gaps:
     // left: menu (...), notifications bell; right: power, settings.
-    const float bellX = pill.x - kTopGap - kCircle * 0.5f;
-    const float menuX = bellX - kTopStep;
-    const float powerX = pill.right() + kTopGap + kCircle * 0.5f;
+    const float musicX = pill.x - kTopGap - kCircle * 0.5f;
+    const float discordX = musicX - kTopStep;
+    const float menuX = discordX - kTopStep;
+    const float bellX = pill.right() + kTopGap + kCircle * 0.5f;
+    const float powerX = bellX + kTopStep;
     const float gearX = powerX + kTopStep;
     m_topX[kTopMenu] = menuX;
+    m_topX[kTopDiscord] = discordX;
+    m_topX[kTopMusic] = musicX;
     m_topX[kTopBell] = bellX;
     m_topX[kTopPower] = powerX;
     m_topX[kTopGear] = gearX;
 
     glassCircle(r, menuX, y, kCircle, top && m_topSel == kTopMenu, "dots", 34.f, a, pressedOf(kTopMenu));
+    glassCircle(r, discordX, y, kCircle, top && m_topSel == kTopDiscord, "discord", 40.f, a, pressedOf(kTopDiscord));
+#ifdef SWITCHU_MENU
+    const int dms = m_discord.started() ? m_discord.unreadDms() : 0;
+    if (dms > 0) badge(discordX + 14.f, y - 40.f, dms);
+#endif
+    glassCircle(r, musicX, y, kCircle, top && m_topSel == kTopMusic, "music", 34.f, a, pressedOf(kTopMusic));
+    const bool musicPlaying = spotifyOn() ? m_sp.playing : (m_settings.music && !m_audio.paused());
+    if (musicPlaying) { // playing: a little level meter under the note
+        for (int i = 0; i < 3; ++i) {
+            const float hgt = 3.f + 5.f * (0.5f + 0.5f * std::sin(m_decoTime * (5.f + i * 1.7f) + i));
+            r.drawRect({musicX - 8.f + i * 6.f, y + 25.f - hgt, 3.f, hgt}, kWhite.withAlpha(0.8f * a));
+        }
+    }
     glassCircle(r, bellX, y, kCircle, top && m_topSel == kTopBell, "bell", 34.f, a, pressedOf(kTopBell));
     if (m_unread > 0) badge(bellX + 14.f, y - 40.f, m_unread);
 
@@ -9624,7 +9641,7 @@ void CardsActivity::drawTopBar(nxui::Renderer& r, float a) {
         x += wFree;
     }
 
-    // Right 2 circles: power, settings (symmetric to menu, bell).
+    // Power and settings (the bell is drawn above: three circles each side).
     glassCircle(r, powerX, y, kCircle, top && m_topSel == kTopPower, "power", 34.f, a, pressedOf(kTopPower));
     glassCircle(r, gearX, y, kCircle, top && m_topSel == kTopGear, "gear", 36.f, a, pressedOf(kTopGear));
 }

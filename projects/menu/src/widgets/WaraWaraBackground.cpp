@@ -1,5 +1,10 @@
 #include "WaraWaraBackground.hpp"
 #include "core/DebugLog.hpp"
+#include <nxui/core/ImageDecode.hpp>
+#include <nxui/core/ThreadPool.hpp>
+#include <switch.h>
+#include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdlib>
 
@@ -137,9 +142,9 @@ bool WaraWaraBackground::loadImage(nxui::GpuDevice& gpu, nxui::Renderer& ren, co
 
     nxui::Texture texture;
     // Theme packages are untrusted input and may contain multi-megapixel
-    // backgrounds. The display is 1280x720, so larger images only increase
-    // decode time, heap pressure and GPU memory use.
-    if (!texture.loadFromFile(gpu, ren, path, 1280))
+    // backgrounds. Larger than the screen (1280 handheld, 1920 docked) only
+    // increases decode time, heap pressure and GPU memory use.
+    if (!texture.loadFromFile(gpu, ren, path, std::max(1280, gpu.width())))
         return false;
 
     m_backgroundImage = std::move(texture);
@@ -148,6 +153,55 @@ bool WaraWaraBackground::loadImage(nxui::GpuDevice& gpu, nxui::Renderer& ren, co
 
 void WaraWaraBackground::clearImage() {
     m_backgroundImage = nxui::Texture{};
+    m_previousImage = nxui::Texture{};
+    m_fade = 1.f;
+}
+
+namespace {
+float secondsToNextWallpaper() { return 35.f + static_cast<float>((armGetSystemTick() >> 7) % 31u); }
+} // namespace
+
+void WaraWaraBackground::setPlaylist(nxui::GpuDevice& gpu, nxui::Renderer& ren, std::vector<std::string> paths,
+                                     const std::string& current) {
+    m_gpu = &gpu;
+    m_renderer = &ren;
+    m_playlist = std::move(paths);
+    const auto it = std::find(m_playlist.begin(), m_playlist.end(), current);
+    m_playlistAt = it == m_playlist.end() ? 0 : static_cast<size_t>(it - m_playlist.begin());
+    m_nextIn = secondsToNextWallpaper();
+}
+
+void WaraWaraBackground::updatePlaylist(float dt) {
+    if (m_fade < 1.f) {
+        m_fade = std::min(1.f, m_fade + dt / 1.8f);
+        if (m_fade >= 1.f) m_previousImage = nxui::Texture{}; // (given back once no frame uses it)
+    }
+    if (!rotating() || !m_gpu || !m_renderer) return;
+    if (m_decodeJob.valid()) {
+        if (m_decodeJob.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
+        const Decoded px = m_decodeJob.get();
+        nxui::Texture next;
+        if (px.rgba && next.loadFromPixels(*m_gpu, *m_renderer, px.rgba.get(), px.w, px.h)) {
+            m_previousImage = std::move(m_backgroundImage);
+            m_backgroundImage = std::move(next);
+            m_fade = m_previousImage.valid() ? 0.f : 1.f;
+        } else {
+            DebugLog::log("[background] wallpaper not loaded: %s", m_playlist[m_playlistAt].c_str());
+        }
+        m_nextIn = secondsToNextWallpaper();
+        return;
+    }
+    m_nextIn -= dt;
+    if (m_nextIn > 0.f) return;
+    const std::uint64_t t = armGetSystemTick(); // any other one than this
+    m_playlistAt = (m_playlistAt + 1 + (t ^ (t >> 13)) % (m_playlist.size() - 1)) % m_playlist.size();
+    m_decodeJob = std::async(std::launch::async, [path = m_playlist[m_playlistAt], side = std::max(1280, m_gpu->width())]() {
+        nxui::moveToWorkerCores();
+        svcSetThreadPriority(CUR_THREAD_HANDLE, 0x3B);
+        Decoded px;
+        px.rgba.reset(nxui::image::decodeFile(path.c_str(), side, px.w, px.h));
+        return px;
+    });
 }
 
 WaraWaraBackground::ShapeType WaraWaraBackground::pickShapeType() const {
@@ -233,6 +287,7 @@ void WaraWaraBackground::regenerate(int count) {
 void WaraWaraBackground::onUpdate(float dt) {
     if (m_motionPaused)
         return;
+    updatePlaylist(dt);
     m_time += dt;
     for (auto& s : m_shapes) {
         if (m_config.layout == Layout::Floating) {
@@ -252,16 +307,16 @@ void WaraWaraBackground::onUpdate(float dt) {
     }
 }
 
-nxui::Rect WaraWaraBackground::backgroundImageRect() const {
-    if (!m_backgroundImage.valid() || m_backgroundImage.width() <= 0 || m_backgroundImage.height() <= 0)
+nxui::Rect WaraWaraBackground::backgroundImageRect(const nxui::Texture& image) const {
+    if (!image.valid() || image.width() <= 0 || image.height() <= 0)
         return m_rect;
 
     float areaX = m_rect.x;
     float areaY = m_rect.y;
     float areaW = (m_rect.width > 1.f) ? m_rect.width : 1280.f;
     float areaH = (m_rect.height > 1.f) ? m_rect.height : 720.f;
-    float texW = static_cast<float>(m_backgroundImage.width());
-    float texH = static_cast<float>(m_backgroundImage.height());
+    float texW = static_cast<float>(image.width());
+    float texH = static_cast<float>(image.height());
     float sx = areaW / texW;
     float sy = areaH / texH;
     float scale = m_config.imageCover ? std::max(sx, sy) : std::min(sx, sy);
@@ -279,9 +334,14 @@ void WaraWaraBackground::onRender(nxui::Renderer& ren) {
     ren.drawGradientRect(m_rect, m_secondary, m_accent);
 
     if (m_backgroundImage.valid() && m_config.imageOpacity > 0.f) {
+        const bool fade = m_fade < 1.f && m_previousImage.valid();
+        if (fade)
+            ren.drawTexture(&m_previousImage,
+                            backgroundImageRect(m_previousImage),
+                            nxui::Color::white().withAlpha(m_config.imageOpacity * m_opacity));
         ren.drawTexture(&m_backgroundImage,
-                        backgroundImageRect(),
-                        nxui::Color::white().withAlpha(m_config.imageOpacity * m_opacity));
+                        backgroundImageRect(m_backgroundImage),
+                        nxui::Color::white().withAlpha(m_config.imageOpacity * m_opacity * (fade ? m_fade : 1.f)));
     }
 
     for (const auto& s : m_shapes)

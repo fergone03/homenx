@@ -71,9 +71,8 @@ inline void setRotation(bool enabled) {
     else std::filesystem::remove(kRotatePath, ec);
 }
 
-// Choose sequentially at each lock (1 -> 2 -> ... -> N -> 1), retaining the last usable picture if files were removed.
+// A random picture at each lock, never the same one twice in a row, retaining the last usable one if files were removed.
 inline std::string next(std::uint64_t seed) {
-    (void)seed;
     const std::string previous = get();
     if (!rotationEnabled()) return previous;
     auto pictures = playlist();
@@ -82,11 +81,8 @@ inline std::string next(std::uint64_t seed) {
         return !std::filesystem::is_regular_file(path, ec);
     }), pictures.end());
     if (pictures.empty()) return previous;
-    size_t idx = 0;
-    auto it = std::find(pictures.begin(), pictures.end(), previous);
-    if (it != pictures.end())
-        idx = (static_cast<size_t>(it - pictures.begin()) + 1u) % pictures.size();
-    const std::string chosen = pictures[idx];
+    if (pictures.size() > 1) pictures.erase(std::remove(pictures.begin(), pictures.end(), previous), pictures.end());
+    const std::string chosen = pictures[(seed ^ (seed >> 17)) % pictures.size()];
     set(chosen);
     return chosen;
 }

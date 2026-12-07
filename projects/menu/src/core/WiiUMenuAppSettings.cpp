@@ -3936,6 +3936,28 @@ ThemePreset WiiUMenuApp::buildEffectiveThemePreset() {
     return effective;
 }
 
+// config/SwitchU/home_wallpapers.txt: a picture's path on each line. They replace
+// the theme's own picture and take turns at random (WaraWaraBackground).
+void WiiUMenuApp::loadHomeWallpapers() {
+    std::vector<std::string> paths;
+    std::ifstream in("sdmc:/config/SwitchU/home_wallpapers.txt");
+    std::string line;
+    while (paths.size() < 64 && std::getline(in, line)) {
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        if (!line.empty() && pathExists(line)) paths.push_back(line);
+    }
+    m_homeWallpaper.clear();
+    if (paths.empty()) return;
+    const std::uint64_t t = armGetSystemTick();
+    m_homeWallpaper = paths[(t ^ (t >> 17)) % paths.size()];
+    DebugLog::log("[background] %zu wallpapers, first %s", paths.size(), m_homeWallpaper.c_str());
+    m_background->setPlaylist(app().gpu(), app().renderer(), std::move(paths), m_homeWallpaper);
+}
+
+std::string WiiUMenuApp::backgroundImagePathFor(const ThemePreset& preset) const {
+    return m_homeWallpaper.empty() ? resolveThemeAssetPath(preset, preset.background.imagePath) : m_homeWallpaper;
+}
+
 void WiiUMenuApp::applyThemeResources(const ThemePreset& preset) {
     auto& gpu = app().gpu();
     auto& ren = app().renderer();
@@ -3951,7 +3973,7 @@ void WiiUMenuApp::applyThemeResources(const ThemePreset& preset) {
         preset,
         !preset.fonts.smallPath.empty() ? preset.fonts.smallPath : preset.fonts.regularPath);
     const std::string themeIconsBase = resolveThemeAssetPath(preset, preset.icons.basePath);
-    const std::string backgroundImagePath = resolveThemeAssetPath(preset, preset.background.imagePath);
+    const std::string backgroundImagePath = backgroundImagePathFor(preset);
 
     // This application supersedes any retry left by the previous theme.
     m_pendingBackgroundImagePath.clear();
@@ -4091,7 +4113,7 @@ void WiiUMenuApp::applyThemeResources(const ThemePreset& preset) {
         backgroundConfig.fixedOrientation = preset.background.fixedOrientation;
         backgroundConfig.orientationDegrees = preset.background.orientationDegrees;
         backgroundConfig.cornerRoundness = preset.background.cornerRoundness;
-        backgroundConfig.imageOpacity = preset.background.imageOpacity;
+        backgroundConfig.imageOpacity = m_homeWallpaper.empty() ? preset.background.imageOpacity : 1.f;
         backgroundConfig.imageCover = preset.background.imageCover;
         m_background->setConfig(backgroundConfig);
 
@@ -4148,8 +4170,7 @@ void WiiUMenuApp::retryPendingBackgroundImage() {
         return;
     }
 
-    const std::string expectedPath = resolveThemeAssetPath(
-        m_effectivePreset, m_effectivePreset.background.imagePath);
+    const std::string expectedPath = backgroundImagePathFor(m_effectivePreset);
     if (expectedPath != m_pendingBackgroundImagePath) {
         DebugLog::log("[theme-apply] background retry cancelled after theme changed");
         m_pendingBackgroundImagePath.clear();

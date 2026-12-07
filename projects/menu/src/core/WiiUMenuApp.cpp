@@ -630,6 +630,7 @@ bool WiiUMenuApp::wantsFullRate() const {
     if (m_wakeStart && m_wakePresentedFrames < 3) return true; // LockFramePresented counts real frames
     if (m_deferredInitialAssetFrames > 0) return true;
     if (m_editMode) return true;             // the icons jiggle, one follows the cursor
+    if (m_background && m_background->fading()) return true; // one wallpaper into the next
     if (m_grid && (m_grid->isTransitioning() || m_grid->isLayoutMorphing())) return true;
     if (m_folderClosing || m_folderCaptureRequested || m_requestedFolderId != 0) return true;
     if (m_progressDialog && m_progressDialog->isActive()) return true;
@@ -640,6 +641,7 @@ bool WiiUMenuApp::wantsFullRate() const {
 // the lock screen only: the screens on top (Settings, the theme shop...) change
 // by themselves in ways nobody tells this about, so they stay in the calm tier.
 bool WiiUMenuApp::supportsDeepIdle() const {
+    if (m_background && m_background->rotating()) return false; // the wallpapers take turns
     return !hasActiveLeaveCaptureOverlay();
 }
 
@@ -4869,6 +4871,7 @@ void WiiUMenuApp::buildGrid() {
 
     m_background = std::make_shared<WaraWaraBackground>();
     m_background->setRect({0, 0, 1280, 720});
+    loadHomeWallpapers();
     applyThemeResources(m_effectivePreset);
 
     const auto iconBuildStarted = std::chrono::steady_clock::now();

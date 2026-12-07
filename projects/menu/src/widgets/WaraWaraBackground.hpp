@@ -4,6 +4,11 @@
 #include <nxui/core/Renderer.hpp>
 #include <nxui/core/Texture.hpp>
 #include <nxui/core/Types.hpp>
+#include <cstdint>
+#include <cstdlib>
+#include <future>
+#include <memory>
+#include <string>
 #include <vector>
 
 
@@ -61,6 +66,12 @@ public:
     bool loadImage(nxui::GpuDevice& gpu, nxui::Renderer& ren, const std::string& path);
     void clearImage();
 
+    // config/SwitchU/home_wallpapers.txt: pictures that take turns at random
+    // (every 35-65 s, with a crossfade). current: the one loadImage already shows.
+    void setPlaylist(nxui::GpuDevice& gpu, nxui::Renderer& ren, std::vector<std::string> paths, const std::string& current);
+    bool rotating() const { return m_playlist.size() >= 2; }
+    bool fading() const { return m_fade < 1.f; }
+
     void setMotionPaused(bool paused) { m_motionPaused = paused; }
     bool motionPaused() const { return m_motionPaused; }
 
@@ -87,14 +98,25 @@ private:
     };
 
     ShapeType pickShapeType() const;
-    nxui::Rect backgroundImageRect() const;
+    nxui::Rect backgroundImageRect(const nxui::Texture& image) const;
+    void updatePlaylist(float dt);
     void drawShapeWithSymmetry(nxui::Renderer& ren, const Shape& s) const;
     void drawGlassShape(nxui::Renderer& ren, const Shape& s) const;
     void drawRoundedShape(nxui::Renderer& ren, const Shape& s, const nxui::Color& c) const;
 
     Config m_config;
     std::vector<Shape> m_shapes;
-    nxui::Texture m_backgroundImage;
+    nxui::Texture m_backgroundImage, m_previousImage;
+    struct Decoded {
+        std::unique_ptr<std::uint8_t, void (*)(void*)> rgba{nullptr, std::free};
+        int w = 0, h = 0;
+    };
+    nxui::GpuDevice* m_gpu = nullptr;
+    nxui::Renderer* m_renderer = nullptr;
+    std::vector<std::string> m_playlist;
+    size_t m_playlistAt = 0;
+    float m_nextIn = 0.f, m_fade = 1.f;
+    std::future<Decoded> m_decodeJob; // (waited for when this goes: std::async)
     float m_time = 0.f;
     bool m_motionPaused = false;
 };
