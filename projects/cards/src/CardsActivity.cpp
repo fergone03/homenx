@@ -21,6 +21,7 @@
 #include <switchu/achievements.hpp>
 #include <switchu/software_move.hpp>
 #include <switchu/lock_picture.hpp>
+#include <switchu/fondos.hpp>
 #include <switchu/ns_ext.hpp>
 #include <SDL2/SDL_mixer.h>
 
@@ -720,6 +721,7 @@ bool CardsActivity::onCreate() {
 
     m_unread = notifications::unreadCount();
     m_key = steamGridDbKey();
+    syncFondos();
     loadExtraBackgrounds();
     loadWallpaper();
     startStep("wallpaper asked for");
@@ -3195,6 +3197,14 @@ void CardsActivity::loadWallpaper() {
     });
 }
 
+// Oscar: with a wallpaper set in force, HOME's picture is one of the set's (and they take turns).
+void CardsActivity::syncFondos() {
+    const auto set = switchu::fondos::pictures(switchu::fondos::current(), "720");
+    if (set.empty() || std::find(set.begin(), set.end(), m_settings.wallpaper) != set.end()) return;
+    m_settings.wallpaper = switchu::fondos::pick(set, armGetSystemTick());
+    m_settings.save();
+}
+
 void CardsActivity::loadExtraBackgrounds() {
     auto start = [](const char* path, std::future<Pixels>& job) {
         std::error_code ec;
@@ -3206,8 +3216,18 @@ void CardsActivity::loadExtraBackgrounds() {
             return readPicture(p, 1280);
         });
     };
-    start("sdmc:/config/CardsNX/backgrounds/users_bg.jpg", m_usersBgJob);
-    start("sdmc:/config/CardsNX/backgrounds/settings_bg.jpg", m_settingsBgJob);
+    const auto set = switchu::fondos::pictures(switchu::fondos::current(), "720");
+    if (set.empty()) {
+        start("sdmc:/config/CardsNX/backgrounds/users_bg.jpg", m_usersBgJob);
+        start("sdmc:/config/CardsNX/backgrounds/settings_bg.jpg", m_settingsBgJob);
+    } else { // two other pictures of the set than HOME's
+        const std::uint64_t t = armGetSystemTick();
+        const std::string users = switchu::fondos::pick(set, t, m_settings.wallpaper);
+        std::string settings = switchu::fondos::pick(set, t >> 9, users);
+        if (settings == m_settings.wallpaper) settings = switchu::fondos::pick(set, t >> 21, users);
+        start(users.c_str(), m_usersBgJob);
+        start(settings.c_str(), m_settingsBgJob);
+    }
 
     m_wallPlaylist.clear();
     m_wallIndex = -1;
@@ -3490,7 +3510,17 @@ void CardsActivity::lock(bool shuffle) {
         m_fLockDate.load(app().gpu(), app().renderer(), fonts + "Inter-500.ttf", 28);
     }
     closeEverything(); // (Discord's panel and the rest were drawn over the lock)
-    if (shuffle && !m_locked) switchu::lockpicture::next(armGetSystemTick()); // (not for a preview)
+    if (shuffle && !m_locked) { // (not for a preview)
+        const std::uint64_t seed = armGetSystemTick();
+        const bool sets = !switchu::fondos::apply(seed).empty();
+        switchu::lockpicture::next(seed);
+        if (sets) { // HOME, Settings and the user picker from the same set, ready behind the lock
+            syncFondos();
+            loadExtraBackgrounds();
+            loadWallpaper();
+        }
+    }
+    m_lockSleep = static_cast<float>(switchu::lockpicture::sleepSeconds(15));
     m_lockGameId = 0;
     m_lockGameName.clear();
     const auto running = runningId();
@@ -3560,7 +3590,7 @@ bool CardsActivity::updateLock(float dt) {
     }
     auto& in = app().input();
     using B = nxui::Button;
-    // Locked and ignored: standby after 15 s. Waking comes back to this same
+    // Locked and ignored: standby after 15, 30 or 60 s (Settings). Waking comes back to this same
     // lock screen (and the password, if there is one, is asked again).
     bool lockActivity = false;
     for (B b : {B::A, B::B, B::X, B::Y, B::L, B::R, B::ZL, B::ZR, B::Plus, B::Minus,
@@ -3569,7 +3599,7 @@ bool CardsActivity::updateLock(float dt) {
         lockActivity |= in.isDown(b);
     lockActivity |= in.touchUp() || in.touchDown();
     if (lockActivity) m_lockIdle = 0.f; else m_lockIdle += dt;
-    if (m_lockIdle > 15.f && m_lockIn >= 1.f) {
+    if (m_lockIdle > m_lockSleep && m_lockIn >= 1.f) {
         m_lockIdle = -1e9f; // once; waking lands here again
 #ifdef SWITCHU_MENU
         m_launcher.enterSleep();
@@ -6163,6 +6193,16 @@ void CardsActivity::buildSettings() {
             }
         },
         "Keep the menu's music playing while the lock screen shows (off: it pauses)"));
+    MenuItem lockSleep = action("Standby after", [this]() { // 15 -> 30 -> 60 -> 15 s
+        const int now = switchu::lockpicture::sleepSeconds(15);
+        const int next = now < 30 ? 30 : now < 60 ? 60 : 15;
+        switchu::lockpicture::setSleepSeconds(next);
+        m_lockSleep = static_cast<float>(next);
+        m_audio.play("toggle_on");
+    });
+    lockSleep.value = []() { return trf("{n} s", {std::to_string(switchu::lockpicture::sleepSeconds(15))}); };
+    lockSleep.detail = "Seconds on the lock screen without touching anything before the console sleeps";
+    lockTab.rows.push_back(std::move(lockSleep));
     // Locked and ignored for a while: the console goes to standby on its own
     // (updateLock), waking back here.
 #ifdef SWITCHU_MENU
@@ -6375,6 +6415,26 @@ void CardsActivity::buildSettings() {
     m_sheet.push_back(std::move(pads));
 
     Section console{"Console", "power", {}};
+    MenuItem fondos = action("Wallpapers", [this]() { // One Piece -> Pokémon -> Random
+        const std::string now = switchu::fondos::mode();
+        const std::string next = now == "onepiece" ? "pokemon" : now == "pokemon" ? switchu::fondos::kRandom : "onepiece";
+        switchu::fondos::setMode(next);
+        if (!switchu::fondos::apply(armGetSystemTick()).empty()) {
+            syncFondos();
+            loadExtraBackgrounds();
+            loadWallpaper();
+        }
+        m_audio.play("toggle_on");
+    });
+    fondos.value = []() {
+        const std::string m = switchu::fondos::mode();
+        if (m == "onepiece") return std::string("One Piece");
+        if (m == "pokemon") return std::string("Pokémon");
+        if (m == switchu::fondos::kRandom) return tr("Random");
+        return tr("Off");
+    };
+    fondos.detail = "Lock screen, HOME, Settings and users from one set. Random: a set each time you lock";
+    console.rows.push_back(std::move(fondos));
     MenuItem mtp = action("Connect to a computer", [this]() {
         if (!m_mtp.on()) flipMtp();
         openTask(Task::Mtp);
@@ -10828,28 +10888,48 @@ void CardsActivity::seedCustomPages() {
     static constexpr const char* kSeed = "sdmc:/config/CardsNX/page_seed.json";
     if (m_pagesSeeded || m_pages[kGames].empty()) return;
     m_pagesSeeded = true; // (one look per start)
-    if (!m_settings.customPages.empty()) return;
+    // Oscar: the file stays and is read every start, so games installed later join their
+    // page too. A rule ["*"] takes the games no other rule takes ("Otros").
+    using Rule = std::pair<std::string, std::vector<std::string>>;
+    std::vector<Rule> rules;
     try {
         std::ifstream in(kSeed);
         if (!in) return;
-        const auto seed = nlohmann::json::parse(in);
-        in.close();
-        for (const auto& rule : seed) {
-            if (m_settings.customPages.size() >= Settings::kMaxCustomPages) break;
-            CustomPage page;
-            page.name = rule.at("name").get<std::string>();
-            const auto match = rule.at("match").get<std::vector<std::string>>();
-            for (const Game& game : m_pages[kGames])
-                if (seedMatches(forLookup(game).name, match)) page.titles.push_back(idText(game.id));
-            if (!page.name.empty() && !page.titles.empty()) m_settings.customPages.push_back(std::move(page));
-        }
-    } catch (...) { // a broken file makes no pages
-        m_settings.customPages.clear();
+        for (const auto& rule : nlohmann::json::parse(in))
+            rules.emplace_back(rule.at("name").get<std::string>(), rule.at("match").get<std::vector<std::string>>());
+    } catch (...) { // a broken file: the pages as they were
+        return;
     }
-    if (m_settings.customPages.empty()) return; // nothing matched: looked at again next start
+    const std::vector<std::string> rest{"*"};
+    auto ruled = [&](const std::string& name) {
+        for (const auto& [_, match] : rules)
+            if (match != rest && seedMatches(name, match)) return true;
+        return false;
+    };
+    bool changed = false;
+    auto& pages = m_settings.customPages;
+    for (const auto& [name, match] : rules) {
+        if (name.empty()) continue;
+        size_t at = 0;
+        while (at < pages.size() && pages[at].name != name) ++at;
+        if (at == pages.size()) {
+            if (pages.size() >= Settings::kMaxCustomPages) continue;
+            pages.push_back(CustomPage{name, {}});
+            changed = true;
+        }
+        for (const Game& game : m_pages[kGames]) {
+            const std::string& title = forLookup(game).name;
+            if (match == rest ? ruled(title) : !seedMatches(title, match)) continue;
+            const std::string id = idText(game.id);
+            auto& titles = pages[at].titles;
+            if (std::find(titles.begin(), titles.end(), id) != titles.end()) continue;
+            titles.push_back(id);
+            changed = true;
+        }
+    }
+    if (!changed) return;
     m_settings.normalizePages();
     m_settings.save();
-    std::rename(kSeed, "sdmc:/config/CardsNX/page_seed.done.json");
 }
 
 void CardsActivity::rebuildCustomPages() {

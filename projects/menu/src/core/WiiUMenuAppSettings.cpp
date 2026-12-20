@@ -1,5 +1,6 @@
 #include <switchu/lock_password.hpp>
 #include <switchu/lock_picture.hpp>
+#include <switchu/fondos.hpp>
 #include "WiiUMenuApp.hpp"
 #include "FontChoice.hpp"
 #include "themeshop/ThemePackageInstaller.hpp"
@@ -981,6 +982,10 @@ void WiiUMenuApp::showLockScreen(bool resumeMusic, bool makePassword) {
     m_lockMusicShouldResume = resumeMusic || m_audio.isPlaying();
     if (m_audio.isPlaying()) m_audio.pause();
     m_lockScreen->show(app().gpu(), app().renderer());
+    if (m_background && !switchu::fondos::mode().empty()) { // Oscar: HOME from this lock's set
+        loadHomeWallpapers();
+        m_background->nextNow();
+    }
     focusManager().setFocus(m_lockScreen.get());
     if (m_cursor) m_cursor->setVisible(false);
 }

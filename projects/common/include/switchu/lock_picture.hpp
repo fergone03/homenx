@@ -71,6 +71,21 @@ inline void setRotation(bool enabled) {
     else std::filesystem::remove(kRotatePath, ec);
 }
 
+// Locked and ignored for this many seconds: standby (both looks). Settings > Lock screen.
+inline constexpr const char* kSleepPath = "sdmc:/config/SwitchU/lock_sleep_seconds.txt";
+
+inline int sleepSeconds(int fallback) {
+    int s = 0;
+    std::ifstream(kSleepPath) >> s;
+    return s > 0 ? s : fallback;
+}
+
+inline void setSleepSeconds(int s) {
+    std::error_code ec;
+    std::filesystem::create_directories("sdmc:/config/SwitchU", ec);
+    std::ofstream(kSleepPath, std::ios::trunc) << s;
+}
+
 // A random picture at each lock, never the same one twice in a row, retaining the last usable one if files were removed.
 inline std::string next(std::uint64_t seed) {
     const std::string previous = get();

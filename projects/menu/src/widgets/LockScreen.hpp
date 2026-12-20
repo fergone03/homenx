@@ -71,7 +71,7 @@ private:
 
     // Auto-sleep: returns to standby after this many seconds of no input.
     float m_idleTime = 0.f;
-    static constexpr float kAutoSleepSeconds = 18.f;
+    float m_autoSleepSeconds = 18.f; // Settings > Lock screen (switchu/lock_picture.hpp)
 
     // Fade-in for a soft transition instead of an instant snap.
     float m_fade = 1.f;

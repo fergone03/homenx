@@ -793,3 +793,9 @@ Select	Seleccionar
 Yes	Sí							
 No	No							
 Wi-Fi	Wi-Fi							
+Wallpapers	Fondos	Papéis de parede	Обои	Fonds d'écran	Hintergründe	Sfondi	壁紙	壁纸
+Random	Aleatorio	Aleatório	Случайно	Aléatoire	Zufällig	Casuale	ランダム	随机
+Lock screen, HOME, Settings and users from one set. Random: a set each time you lock	Bloqueo, HOME, Ajustes y usuarios del mismo tema. Aleatorio: un tema cada vez que bloqueas	Bloqueio, HOME, Configurações e usuários do mesmo tema. Aleatório: um tema a cada bloqueio	Экран блокировки, HOME, настройки и пользователи из одного набора. Случайно: новый набор при каждой блокировке	Verrouillage, HOME, Paramètres et utilisateurs du même thème. Aléatoire : un thème à chaque verrouillage	Sperre, HOME, Einstellungen und Nutzer aus einem Satz. Zufällig: bei jeder Sperre ein Satz	Blocco, HOME, Impostazioni e utenti dallo stesso tema. Casuale: un tema a ogni blocco	ロック、HOME、設定、ユーザーを同じセットに。ランダム: ロックのたびにセットを選ぶ	锁屏、HOME、设置和用户使用同一组。随机：每次锁屏换一组
+Standby after	Suspender tras	Suspender após	Сон через	Veille après	Standby nach	Standby dopo	スリープまで	休眠时间
+{n} s	{n} s	{n} s	{n} с	{n} s	{n} s	{n} s	{n} 秒	{n} 秒
+Seconds on the lock screen without touching anything before the console sleeps	Segundos en la pantalla de bloqueo sin tocar nada antes de que la consola se suspenda	Segundos na tela de bloqueio sem tocar em nada antes de o console suspender	Секунды на экране блокировки без действий до перехода консоли в сон	Secondes sur l'écran de verrouillage sans rien toucher avant la mise en veille	Sekunden auf dem Sperrbildschirm ohne Eingabe, bevor die Konsole in den Standby geht	Secondi nella schermata di blocco senza toccare nulla prima dello standby	ロック画面で何も操作しない秒数。過ぎるとスリープ	在锁屏上无操作多少秒后主机休眠

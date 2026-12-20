@@ -76,7 +76,7 @@ private:
     int pageCount() const { return kPageCount + static_cast<int>(m_settings.customPages.size()); }
     std::string pageName(int page) const;
     void rebuildCustomPages();
-    void seedCustomPages(); // config/CardsNX/page_seed.json, once
+    void seedCustomPages(); // config/CardsNX/page_seed.json, every start (new games join)
     bool m_pagesSeeded = false;
     void openCustomPages();
     void openPagePicker();
@@ -314,6 +314,7 @@ private:
     std::unique_ptr<nxui::Texture> m_usersBgTex, m_settingsBgTex;
     std::future<Pixels> m_usersBgJob, m_settingsBgJob;
     void loadExtraBackgrounds();
+    void syncFondos(); // Oscar: HOME's wallpaper from the wallpaper set in force (switchu/fondos.hpp)
     void openWallpapers(bool lockScreen = false); // lockScreen: the lock screen's picture instead
     static Pixels pictureFrom(const std::vector<std::uint8_t>& data, int maxW);
     static Pixels readPicture(const std::string& path, int maxW);
@@ -331,6 +332,7 @@ private:
     bool m_locked = false, m_lockFonts = false;
     float m_lockIn = 0.f, m_unlockT = -1.f; // opening it: 0 -> 1, then it's gone
     float m_lockIdle = 0.f;                 // locked and ignored for this long
+    float m_lockSleep = 15.f;               // then standby (Settings > Lock screen)
     bool m_musicPausedForLock = false;      // the lock screen paused the music
     nxui::Font m_fLock, m_fLockDate;
     std::string m_date;

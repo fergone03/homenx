@@ -1,5 +1,5 @@
 #pragma once
-// Custom pages made once from sdmc:/config/CardsNX/page_seed.json:
+// Custom pages kept from sdmc:/config/CardsNX/page_seed.json (each start; "*": the rest):
 // [{"name": "Coches", "match": ["mario kart", "rocket league"]}, ...]
 // A rule matches whole words of a game's name. Only ASCII letters and digits
 // count, so "Pokémon™" reads as "pok mon".

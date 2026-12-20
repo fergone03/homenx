@@ -71,6 +71,7 @@ public:
     void setPlaylist(nxui::GpuDevice& gpu, nxui::Renderer& ren, std::vector<std::string> paths, const std::string& current);
     bool rotating() const { return m_playlist.size() >= 2; }
     bool fading() const { return m_fade < 1.f; }
+    void nextNow() { m_nextIn = 0.f; } // another of the list now (a new wallpaper set)
 
     void setMotionPaused(bool paused) { m_motionPaused = paused; }
     bool motionPaused() const { return m_motionPaused; }

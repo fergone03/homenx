@@ -4,6 +4,7 @@
 #include <nxui/core/I18n.hpp>
 #include <nxui/core/ImageDecode.hpp>
 #include <switchu/lock_picture.hpp>
+#include <switchu/fondos.hpp>
 
 #include <algorithm>
 #include <chrono>
@@ -38,7 +39,12 @@ void LockScreen::setNotifications(const std::vector<notifications::Item>& items)
 }
 
 void LockScreen::show(nxui::GpuDevice& gpu, nxui::Renderer& renderer) {
-    if (!m_active) switchu::lockpicture::next(armGetSystemTick());
+    if (!m_active) {
+        const std::uint64_t seed = armGetSystemTick();
+        switchu::fondos::apply(seed); // Oscar: this lock's wallpaper set (HOME follows: WiiUMenuApp)
+        switchu::lockpicture::next(seed);
+    }
+    m_autoSleepSeconds = static_cast<float>(switchu::lockpicture::sleepSeconds(18));
     m_batteryPoll = 0.f;
     m_gpu = &gpu;
     m_renderer = &renderer;
@@ -228,7 +234,7 @@ void LockScreen::onUpdate(float dt) {
     }
 
     m_idleTime += dt;
-    if (m_idleTime >= kAutoSleepSeconds && m_onAutoSleep && !m_setup) {
+    if (m_idleTime >= m_autoSleepSeconds && m_onAutoSleep && !m_setup) {
         m_idleTime = 0.f;
         m_onAutoSleep();
     }
