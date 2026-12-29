@@ -217,6 +217,7 @@ private:
     // The Media page: your media apps off the Homebrew page, and the ones
     // GitHub has that aren't on the SD card yet ("Get").
     void splitMedia();
+    void pullNintendoIn(); // Settings nintendoIn: those .nro off Homebrew, onto the Nintendo page
     void moveToPage(const Game& g, int to); // + > Move to Games / Homebrew / Media
     std::vector<Game> homebrewToSave() const; // Homebrew and Media's .nro apps, for lists.json
     void getMedia(const Game& g);

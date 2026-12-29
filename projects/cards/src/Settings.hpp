@@ -64,6 +64,7 @@ struct Settings {
     std::vector<std::string> mediaIn, mediaOut;
     std::vector<std::string> gamesIn, gamesOut; // moved by hand onto / off the Games page (ports, ...)
     std::vector<std::string> fullCards;         // homebrew drawn as games' cards (+ > Show as a full card)
+    std::vector<std::string> nintendoIn;        // .nro paths shown on the Nintendo page instead of Homebrew
     std::uint64_t nroHash = 0;  // the .nro files at the last full read (homebrewHash)
     int titles = -1;            // the installed titles then (installedTitleCount)
     bool askUser = false;       // starting a game asks who's playing, as Nintendo's HOME does
@@ -162,6 +163,7 @@ struct Settings {
             gamesIn = j.value("gamesIn", gamesIn);
             gamesOut = j.value("gamesOut", gamesOut);
             fullCards = j.value("fullCards", fullCards);
+            nintendoIn = j.value("nintendoIn", nintendoIn);
             nroHash = j.value("nroHash", nroHash);
             titles = j.value("titles", titles);
             askUser = j.value("askUser", askUser);
@@ -207,6 +209,7 @@ struct Settings {
         j["customPages"] = nlohmann::json::array();
         for (const auto& page : customPages) j["customPages"].push_back({{"name", page.name}, {"titles", page.titles}});
         j["notificationCards"] = notificationCards;
+        j["nintendoIn"] = nintendoIn;
         j["lastPage"] = lastPage;
         j["lockGameBanner"] = lockGameBanner;
         j["lockGameTitle"] = lockGameTitle;

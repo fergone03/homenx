@@ -685,8 +685,9 @@ bool CardsActivity::onCreate() {
     startStep("lists ready: " + std::to_string(m_pages[kGames].size()) + " games, " + std::to_string(m_pages[kHomebrew].size()) + " homebrew");
     dropHidden(m_pages[kGames]);
     dropHidden(m_pages[kHomebrew]);
-    splitMedia();
     m_pages[kNintendo] = listSystem();
+    dropHidden(m_pages[kNintendo]);
+    splitMedia();
     applyNames();
     applyOrder(kHomebrew);
     applyOrder(kNintendo);
@@ -2134,6 +2135,7 @@ void CardsActivity::splitMedia() {
     }
     for (size_t i = 0; i < media.size(); ++i) media[i].order = static_cast<int>(i);
     m_pages[kMedia] = std::move(media);
+    pullNintendoIn();
     applyOrder(kMedia);
     m_sels[kMedia] = std::clamp(m_sels[kMedia], 0, std::max(0, static_cast<int>(m_pages[kMedia].size()) - 1));
 }
@@ -2175,9 +2177,30 @@ void CardsActivity::moveToPage(const Game& source, int to) {
 
 std::vector<Game> CardsActivity::homebrewToSave() const {
     std::vector<Game> all = m_pages[kHomebrew];
-    for (const Game& g : m_pages[kMedia])
-        if (g.action.empty()) all.push_back(g);
+    for (int p : {static_cast<int>(kMedia), static_cast<int>(kNintendo)}) // (the Nintendo page's own homebrew too)
+        for (const Game& g : m_pages[p])
+            if (g.action.empty()) all.push_back(g);
     return all;
+}
+
+void CardsActivity::pullNintendoIn() {
+    if (m_settings.nintendoIn.empty()) return;
+    auto listed = [this](const Game& g) {
+        return !g.path.empty() && std::find(m_settings.nintendoIn.begin(), m_settings.nintendoIn.end(), g.path) != m_settings.nintendoIn.end();
+    };
+    auto& nintendo = m_pages[kNintendo];
+    auto& homebrew = m_pages[kHomebrew];
+    if (std::none_of(homebrew.begin(), homebrew.end(), listed)) return; // (already moved: nothing read again)
+    nintendo.erase(std::remove_if(nintendo.begin(), nintendo.end(), listed), nintendo.end()); // the old copy
+    for (auto it = homebrew.begin(); it != homebrew.end();) {
+        if (listed(*it)) {
+            nintendo.push_back(std::move(*it));
+            it = homebrew.erase(it);
+        } else {
+            ++it;
+        }
+    }
+    applyOrder(kNintendo);
 }
 
 void CardsActivity::getMedia(const Game& g) {
@@ -6127,7 +6150,12 @@ void CardsActivity::buildSettings() {
         m_settings.save();
         auto& homebrew = m_pages[kHomebrew];
         std::stable_sort(homebrew.begin(), homebrew.end(), [](const Game& a, const Game& b) { return a.order < b.order; });
+        std::vector<Game> own;
+        for (Game& g : m_pages[kNintendo])
+            if (g.action.empty()) own.push_back(std::move(g));
         m_pages[kNintendo] = listSystem();
+        dropHidden(m_pages[kNintendo]);
+        for (Game& g : own) m_pages[kNintendo].push_back(std::move(g));
         sortGames(1, false);
         m_audio.play("toggle_off");
         say("Every page is back in its usual order.");
