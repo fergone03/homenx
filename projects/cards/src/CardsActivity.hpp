@@ -482,6 +482,8 @@ private:
     bool optionsTouch();
     void drawOptions(nxui::Renderer& r);
     void openSettings(int section = 0);
+    void closeSheetAnimated(); // Settings fades out instead of vanishing
+    bool m_sheetClosing = false;
     // Cards hidden with + (nothing is deleted); Settings > Home > Hidden cards brings them back.
     void hideCard(const Game& g);
     void openHiddenCards();

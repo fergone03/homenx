@@ -3673,18 +3673,19 @@ void CardsActivity::drawLock(nxui::Renderer& r) {
         && playing->second.bg && playing->second.bg->valid()) {
         // Exactly the hero texture used behind this game's selected HOME card.
         drawCover(r, playing->second.bg.get(), screen, 0.f, kWhite.withAlpha(a));
-        r.drawGradientRect(screen, nxui::Color(0.f, 0.f, 0.f, 0.40f * a), nxui::Color(0.f, 0.f, 0.f, 0.62f * a));
+        r.drawGradientRect(screen, nxui::Color(0.f, 0.f, 0.f, 0.18f * a), nxui::Color(0.f, 0.f, 0.f, 0.45f * a));
     } else if (m_lockTex && m_lockTex->valid()) { // custom wallpaper when no game's hero is ready
-        // (veil 0.40-0.62, was 0.18-0.45: the white clock got lost on light pictures, Oscar)
+        // (veil 0.18-0.45: the clock sits on the sky at the left, so no darker veil is needed, Frieren)
         drawCover(r, m_lockTex.get(), screen, 0.f, kWhite.withAlpha(a));
-        r.drawGradientRect(screen, nxui::Color(0.f, 0.f, 0.f, 0.40f * a), nxui::Color(0.f, 0.f, 0.f, 0.62f * a));
+        r.drawGradientRect(screen, nxui::Color(0.f, 0.f, 0.f, 0.18f * a), nxui::Color(0.f, 0.f, 0.f, 0.45f * a));
     } else {
         frost(r, screen, 0.f, nxui::Color(0.03f, 0.04f, 0.07f, 0.5f * a));
         r.drawGradientRect(screen, nxui::Color(0.f, 0.f, 0.f, 0.10f * a), nxui::Color(0.f, 0.f, 0.f, 0.55f * a));
     }
     const float rise = 18.f * (1.f - in);
-    textMid(r, m_fLock, m_clock, 640.f - measured(m_fLock, m_clock).x * 0.5f, 268.f + rise + lift, kWhite.withAlpha(a));
-    textMid(r, m_fLockDate, m_date, 640.f - measured(m_fLockDate, m_date).x * 0.5f, 350.f + rise + lift, kMuted.withAlpha(a));
+    // Clock and date at the left, over the sky: centred they covered Frieren's face.
+    textMid(r, m_fLock, m_clock, 80.f, 210.f + rise + lift, kWhite.withAlpha(a));
+    textMid(r, m_fLockDate, m_date, 84.f, 292.f + rise + lift, kMuted.withAlpha(a));
     if (m_lockGameId && m_settings.lockGameTitle) {
         // Over the clock: its title picture, or (none) its icon.
         const nxui::Texture* pic = playing != m_art.end() && playing->second.icon && playing->second.icon->valid()
@@ -5968,6 +5969,11 @@ void CardsActivity::openUsers() {
     openMenu("Who's playing?", std::move(items));
 }
 
+void CardsActivity::closeSheetAnimated() {
+    if (m_settings.motion) m_sheetClosing = true;
+    else m_sheetOpen = false;
+}
+
 void CardsActivity::openNotifications() {
     m_notifRows.clear();
     for (const auto& it : notifications::recent(6))
@@ -7303,6 +7309,7 @@ void CardsActivity::openSettings(int section) {
     m_sheetOnRows = false;
     m_sheetScroll = 0.f;
     m_sheetIn = m_settings.motion ? 0.f : 1.f;
+    m_sheetClosing = false;
     m_sheetRowsIn = 1.f;
     m_audio.play("show_modal");
 }
@@ -8039,7 +8046,7 @@ bool CardsActivity::updateSheet(float) {
             m_sheetOnRows = false;
             m_audio.play("navigation");
         } else {
-            m_sheetOpen = false;
+            closeSheetAnimated();
             m_audio.play("hide_modal");
         }
         return true;
@@ -8142,7 +8149,7 @@ bool CardsActivity::handleTouch() {
     if (m_sheetOpen) {
         if (!in.touchUp()) return in.isTouching();
         if (!kSheet.contains(x, y)) {
-            m_sheetOpen = false;
+            closeSheetAnimated();
             m_audio.play("hide_modal");
             return true;
         }
@@ -8617,7 +8624,10 @@ void CardsActivity::onUpdate(float dt) {
     step(m_logIn, 0.2f);
     step(m_pressT, 0.22f);
     step(m_bgFade, 0.45f);
-    step(m_sheetIn, 0.24f);
+    if (m_sheetClosing) { // closing: the opening played backwards
+        m_sheetIn = motion ? std::max(0.f, m_sheetIn - std::min(dt, 1.f / 30.f) / 0.2f) : 0.f;
+        if (m_sheetIn <= 0.f) m_sheetOpen = m_sheetClosing = false;
+    } else step(m_sheetIn, 0.24f);
     step(m_sheetRowsIn, 0.22f);
     step(m_quickIn, 0.22f);
     step(m_powerIn, 0.28f);
@@ -9270,6 +9280,7 @@ void CardsActivity::onUpdate(float dt) {
         updatePicker();
         return;
     }
+    if (m_sheetOpen && m_sheetClosing) return; // no input while it fades out
     if (m_sheetOpen && !m_menu.empty()) { // a popup over Settings
         updatePopup();
         return;
