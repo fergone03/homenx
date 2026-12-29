@@ -10414,7 +10414,7 @@ void CardsActivity::drawPopup(nxui::Renderer& r) {
         r.drawRoundedRectOutline(box, nxui::Color(1.f, 1.f, 1.f, 0.14f * a), 28.f, 1.5f);
         r.drawGradientRect({box.x + 2.f, box.y + 2.f, box.width - 4.f, 60.f}, nxui::Color(1.f, 1.f, 1.f, 0.06f * a),
                            nxui::Color(1.f, 1.f, 1.f, 0.f));
-        r.drawText(fit(m_fLabel, m_menuTitle, box.width - 48.f), {box.x + 26.f, box.y + 22.f}, &m_fLabel, kWhite.withAlpha(a));
+        r.drawText(fit(m_fLabel, m_menuTitle, box.width - 48.f), {box.x + 26.f, box.y + 12.f}, &m_fLabel, kWhite.withAlpha(a));
         const size_t n = std::min<size_t>(m_menu.size(), 8);
         for (size_t i = 0; i < n; ++i) {
             const bool selected = static_cast<int>(i) == m_menuSel;
