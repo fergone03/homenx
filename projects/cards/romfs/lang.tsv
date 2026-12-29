@@ -333,7 +333,10 @@ CardsNX's words. Same as the console: the one in System Settings	Los textos de C
 Set the time automatically	Ajustar la hora automáticamente	Definir a hora automaticamente	Устанавливать время автоматически	Régler l'heure automatiquement	Uhrzeit automatisch einstellen	Imposta l'ora automaticamente	時刻を自動で合わせる	自动设置时间
 That didn't change.	Eso no cambió.	Isso não mudou.	Это не изменилось.	Ça n'a pas changé.	Das hat sich nicht geändert.	Non è cambiato.	変更できませんでした。	未能更改。
 The clock didn't change.	El reloj no cambió.	O relógio não mudou.	Часы не изменились.	L'horloge n'a pas changé.	Die Uhr hat sich nicht geändert.	L'orologio non è cambiato.	時計を変更できませんでした。	时钟未能更改。
-Date	Fecha	Data	Дата	Date	Datum	Data	日付	日期
+Day	Día	Dia	День	Jour	Tag	Giorno	日	日
+Month	Mes	Mês	Месяц	Mois	Monat	Mese	月	月
+Year	Año	Ano	Год	Année	Jahr	Anno	年	年
+Changing the date or the time turns the automatic time off	Al cambiar la fecha o la hora se desactiva la hora automática	Ao mudar a data ou a hora, a hora automática é desativada	При изменении даты или времени автоматическое время отключается	Changer la date ou l'heure désactive l'heure automatique	Wenn du Datum oder Uhrzeit änderst, wird die automatische Uhrzeit deaktiviert	Cambiando la data o l'ora si disattiva l'ora automatica	日付や時刻を変えると自動設定はオフになります	更改日期或时间会关闭自动设置时间
 Hour	Hora	Hora	Час	Heure	Stunde	Ora	時	小时
 Minute	Minuto	Minuto	Минута	Minute	Minute	Minuti	分	分钟
 1 minute	1 minuto	1 minuto	1 минута	1 minute	1 Minute	1 minuto	1分	1分钟

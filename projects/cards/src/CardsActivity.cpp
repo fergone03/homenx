@@ -6527,7 +6527,17 @@ void CardsActivity::buildSettings() {
         if (R_SUCCEEDED(switchu::menu::smi_cmd::setInternetTimeSync(!m_autoClock))) m_autoClock = !m_autoClock;
         else say("That didn't change.");
     }, "From the internet. Changing the time below turns this off"));
-    auto shiftClock = [this](long long by) {
+    auto now = []() {
+        TimeCalendarTime t{};
+        TimeCalendarAdditionalInfo info{};
+        u64 clock = 0; // (time() still counts from the old clock, if it's just been set)
+        if (R_FAILED(timeGetCurrentTime(TimeType_UserSystemClock, &clock))) clock = static_cast<u64>(std::time(nullptr));
+        timeToCalendarTimeWithMyRule(clock, &t, &info);
+        return t;
+    };
+    // Like the Switch's own boxes: each row changes only its number, wrapping round (31 > 1, not into the next month).
+    // field: 0 day, 1 month, 2 year, 3 hour, 4 minute
+    auto setField = [this, now](int field, int d) {
         if (m_autoClock) { // changing it by hand is turning that off
             if (R_FAILED(switchu::menu::smi_cmd::setInternetTimeSync(false))) {
                 say("The clock didn't change.");
@@ -6535,38 +6545,37 @@ void CardsActivity::buildSettings() {
             }
             m_autoClock = false;
         }
-        u64 clock = 0; // (time() still counts from the old clock, if it's just been set)
-        if (R_FAILED(timeGetCurrentTime(TimeType_UserSystemClock, &clock))) clock = static_cast<u64>(std::time(nullptr));
-        TimeCalendarTime t{};
-        TimeCalendarAdditionalInfo info{};
-        if (R_SUCCEEDED(timeToCalendarTimeWithMyRule(static_cast<u64>(static_cast<long long>(clock) + by), &t, &info))) {
-            const switchu::smi::ManualDateTimeArgs when{t.year, t.month, t.day, t.hour, t.minute};
-            if (R_SUCCEEDED(switchu::menu::smi_cmd::setManualDateTime(when))) {
-                __libnx_init_time(); // HOME's clock and these rows count from this: they show the new time now
-                return;
-            }
+        const TimeCalendarTime t = now();
+        int v[5] = {t.day, t.month, t.year, t.hour, t.minute};
+        auto daysIn = [](int y, int m) {
+            static const int kDays[] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
+            return kDays[m - 1] + (m == 2 && ((y % 4 == 0 && y % 100 != 0) || y % 400 == 0));
+        };
+        const int lo[5] = {1, 1, 2000, 0, 0};
+        const int hi[5] = {daysIn(v[2], v[1]), 12, 2060, 23, 59};
+        v[field] += d;
+        if (v[field] > hi[field]) v[field] = lo[field];
+        if (v[field] < lo[field]) v[field] = hi[field];
+        v[0] = std::min(v[0], daysIn(v[2], v[1]));
+        const switchu::smi::ManualDateTimeArgs when{static_cast<u32>(v[2]), static_cast<u32>(v[1]), static_cast<u32>(v[0]),
+                                                   static_cast<u32>(v[3]), static_cast<u32>(v[4])};
+        if (R_SUCCEEDED(switchu::menu::smi_cmd::setManualDateTime(when))) {
+            __libnx_init_time(); // HOME's clock and these rows count from this: they show the new time now
+            return;
         }
         say("The clock didn't change.");
     };
-    auto now = []() {
-        TimeCalendarTime t{};
-        TimeCalendarAdditionalInfo info{};
-        timeToCalendarTimeWithMyRule(static_cast<u64>(std::time(nullptr)), &t, &info);
-        return t;
-    };
-    static const char* const kMonthNames[] = {"Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
-    console.rows.push_back(choice("Date", [now]() {
-        const TimeCalendarTime t = now();
-        return std::to_string(t.day) + " " + kMonthNames[(t.month + 11) % 12] + " " + std::to_string(t.year);
-    }, [shiftClock](int d) { shiftClock(d * 86400LL); }));
-    console.rows.push_back(choice("Hour", [now]() {
-        const TimeCalendarTime t = now();
-        return (t.hour < 10 ? "0" : "") + std::to_string(t.hour);
-    }, [shiftClock](int d) { shiftClock(d * 3600LL); }));
-    console.rows.push_back(choice("Minute", [now]() {
-        const TimeCalendarTime t = now();
-        return (t.minute < 10 ? "0" : "") + std::to_string(t.minute);
-    }, [shiftClock](int d) { shiftClock(d * 60LL); }));
+    auto two = [](int n) { return (n < 10 ? "0" : "") + std::to_string(n); };
+    console.rows.push_back(choice("Day", [now, two]() { return two(now().day); },
+        [setField](int d) { setField(0, d); }, "Changing the date or the time turns the automatic time off"));
+    console.rows.push_back(choice("Month", [now, two]() { return two(now().month); },
+        [setField](int d) { setField(1, d); }));
+    console.rows.push_back(choice("Year", [now]() { return std::to_string(now().year); },
+        [setField](int d) { setField(2, d); }));
+    console.rows.push_back(choice("Hour", [now, two]() { return two(now().hour); },
+        [setField](int d) { setField(3, d); }));
+    console.rows.push_back(choice("Minute", [now, two]() { return two(now().minute); },
+        [setField](int d) { setField(4, d); }));
 #endif
     m_darkTheme = darkTheme();
     console.rows.push_back(choice("Theme", [this]() { return std::string(m_darkTheme ? "Basic Black" : "Basic White"); },
