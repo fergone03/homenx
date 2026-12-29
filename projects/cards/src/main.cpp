@@ -3,6 +3,7 @@
 
 #include <nxui/Application.hpp>
 #include <nxui/core/Renderer.hpp>
+#include <nxui/core/GpuDevice.hpp>
 #include <switch.h>
 #include <SDL2/SDL.h>
 #include <SDL2/SDL_ttf.h>
@@ -40,6 +41,9 @@ int main(int, char**) {
     SDL_Init(SDL_INIT_AUDIO);
     TTF_Init();
     nxui::Renderer::setShaderBasePath("romfs:/shaders/");
+    nxui::GpuDevice::setLogSink([](const char* msg) { // GPU refusals (a picture that didn't show) kept on the SD
+        if (FILE* f = std::fopen("sdmc:/config/CardsNX/gpu.log", "a")) { std::fprintf(f, "%s\n", msg); std::fclose(f); }
+    });
 
     nxui::Application application;
     application.setActivity(std::make_unique<cards::CardsActivity>());

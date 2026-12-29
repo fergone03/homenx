@@ -307,6 +307,9 @@ private:
     };
     std::unique_ptr<nxui::Texture> m_wallTex, m_wallPrevTex;
     std::future<Pixels> m_wallJob;
+    Pixels m_wallPx;            // decoded, waiting for GPU room (Oscar)
+    bool m_wallPxReady = false;
+    int m_wallTries = 0;
     std::vector<std::string> m_wallPlaylist;
     int m_wallIndex = -1;
     float m_wallFade = 1.f, m_wallNextIn = 0.f;

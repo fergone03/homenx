@@ -2542,6 +2542,14 @@ bool power(Power what, std::string& error) {
             return false;
         }
         case Power::Hekate: {
+            // Each step on the SD: a reboot that hangs leaves no other trace (Oscar: a black screen).
+            auto step = [](const char* what, Result rc) {
+                if (FILE* f = std::fopen("sdmc:/config/CardsNX/hekate.log", "a")) {
+                    std::fprintf(f, "%s rc=0x%X\n", what, rc);
+                    std::fclose(f);
+                }
+            };
+            step("start", 0);
             if (!canRebootToPayload()) { // newer models: through the power chip's clock (as Ultrahand)
                 if (!switchu::hekate_rtc::requestMenuOnNextBoot()) {
                     error = "The power chip didn't take the request for Hekate's menu.";
@@ -2584,8 +2592,18 @@ bool power(Power what, std::string& error) {
                 payload[0x94] = 0x01;
                 payload[0x95] = 0x00;
             }
+            // bpc before sm's session closes (Atmosphere's reboot_to_payload order): after, it gave 0xE401 (Oscar).
+            const Result bpcRc = bpcInitialize();
+            step("bpc open", bpcRc);
             Handle port = 0;
             Result rc = svcConnectToNamedPort(&port, "bpc:ams"); // Atmosphere's: 65001 takes the payload
+            step("connect bpc:ams", rc);
+            if (R_FAILED(rc)) { // Atmosphère's reboot_to_payload: the port only connects with sm's session closed
+                smExit();
+                rc = svcConnectToNamedPort(&port, "bpc:ams");
+                smInitialize();
+                step("connect bpc:ams without sm", rc);
+            }
             if (R_SUCCEEDED(rc)) {
                 Service bpcAms;
                 serviceCreate(&bpcAms, port);
@@ -2594,15 +2612,20 @@ bool power(Power what, std::string& error) {
                     .buffers = { { payload, sizeof(payload) } },
                 );
                 serviceClose(&bpcAms);
+                step("payload sent", rc);
             }
             if (R_FAILED(rc)) {
-                error = "Atmosphere didn't take the Hekate payload.";
+                if (R_SUCCEEDED(bpcRc)) bpcExit();
+                char buf[16];
+                std::snprintf(buf, sizeof(buf), "0x%X", rc);
+                error = trf("Atmosphere didn't take the Hekate payload ({code}).", {buf});
                 return false;
             }
             // From hbl (this .nro), Atmosphere sends the reboot to that payload.
-            rc = bpcInitialize();
+            rc = bpcRc;
             if (R_SUCCEEDED(rc)) {
                 rc = bpcRebootSystem();
+                step("reboot asked", rc);
                 bpcExit();
             }
             error = "The reboot didn't start.";

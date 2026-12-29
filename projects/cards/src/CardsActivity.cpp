@@ -3187,6 +3187,7 @@ void CardsActivity::loadWallpaper() {
         if (m_wallTex || m_wallPrevTex) app().gpu().waitIdle(); // it may still be drawing
         m_wallTex.reset();
         m_wallPrevTex.reset();
+        m_wallPxReady = false;
         m_wallFade = 1.f;
         return;
     }
@@ -3672,10 +3673,11 @@ void CardsActivity::drawLock(nxui::Renderer& r) {
         && playing->second.bg && playing->second.bg->valid()) {
         // Exactly the hero texture used behind this game's selected HOME card.
         drawCover(r, playing->second.bg.get(), screen, 0.f, kWhite.withAlpha(a));
-        r.drawGradientRect(screen, nxui::Color(0.f, 0.f, 0.f, 0.18f * a), nxui::Color(0.f, 0.f, 0.f, 0.45f * a));
+        r.drawGradientRect(screen, nxui::Color(0.f, 0.f, 0.f, 0.40f * a), nxui::Color(0.f, 0.f, 0.f, 0.62f * a));
     } else if (m_lockTex && m_lockTex->valid()) { // custom wallpaper when no game's hero is ready
+        // (veil 0.40-0.62, was 0.18-0.45: the white clock got lost on light pictures, Oscar)
         drawCover(r, m_lockTex.get(), screen, 0.f, kWhite.withAlpha(a));
-        r.drawGradientRect(screen, nxui::Color(0.f, 0.f, 0.f, 0.18f * a), nxui::Color(0.f, 0.f, 0.f, 0.45f * a));
+        r.drawGradientRect(screen, nxui::Color(0.f, 0.f, 0.f, 0.40f * a), nxui::Color(0.f, 0.f, 0.f, 0.62f * a));
     } else {
         frost(r, screen, 0.f, nxui::Color(0.03f, 0.04f, 0.07f, 0.5f * a));
         r.drawGradientRect(screen, nxui::Color(0.f, 0.f, 0.f, 0.10f * a), nxui::Color(0.f, 0.f, 0.f, 0.55f * a));
@@ -8698,23 +8700,48 @@ void CardsActivity::onUpdate(float dt) {
         }
     }
     if (m_wallJob.valid() && m_wallJob.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
-        Pixels px = m_wallJob.get();
-        const bool hadTex = m_wallTex && m_wallTex->valid();
-        if (m_wallPrevTex) app().gpu().waitIdle();
-        if (hadTex && !px.rgba.empty() && m_settings.motion) {
-            m_wallPrevTex = std::move(m_wallTex);
-        } else {
-            if (m_wallTex) app().gpu().waitIdle(); // the old one may still be drawing
+        m_wallPx = m_wallJob.get();
+        m_wallPxReady = true;
+        m_wallTries = 0;
+    }
+    if (m_wallPxReady) {
+        Pixels& px = m_wallPx;
+        if (m_wallPrevTex) { // (the last fade's: room for the new one first)
+            app().gpu().waitIdle();
             m_wallPrevTex.reset();
         }
-        m_wallTex.reset();
+        std::unique_ptr<nxui::Texture> tex;
         if (!px.rgba.empty()) {
-            auto tex = std::make_unique<nxui::Texture>();
-            if (tex->loadFromPixels(app().gpu(), app().renderer(), px.rgba.data(), px.w, px.h)) m_wallTex = std::move(tex);
+            tex = std::make_unique<nxui::Texture>();
+            if (!tex->loadFromPixels(app().gpu(), app().renderer(), px.rgba.data(), px.w, px.h)) tex.reset();
         }
-        m_wallFade = (m_wallPrevTex && m_wallPrevTex->valid() && m_wallTex && m_wallTex->valid()) ? 0.f : 1.f;
-        pictureArrived(); // (or gone: drawn either way)
-        if (!m_wallTex && !m_settings.wallpaper.empty()) say("That picture couldn't be read.");
+        // Oscar: no GPU room for it yet (the games' art took it): the art unseen longest goes, and again next
+        // frame (freed memory counts once the GPU is done with it), for up to about 3 s.
+        if (!tex && !px.rgba.empty() && ++m_wallTries < 180) {
+            reserveArtwork(static_cast<std::uint64_t>(px.w) * static_cast<std::uint64_t>(px.h) * 4u);
+        } else {
+            m_wallPxReady = false;
+            const bool hadTex = m_wallTex && m_wallTex->valid();
+            if (hadTex && tex && m_settings.motion) {
+                m_wallPrevTex = std::move(m_wallTex);
+            } else if (m_wallTex) {
+                app().gpu().waitIdle(); // the old one may still be drawing
+            }
+            m_wallTex = std::move(tex);
+            m_wallFade = (m_wallPrevTex && m_wallPrevTex->valid() && m_wallTex && m_wallTex->valid()) ? 0.f : 1.f;
+            pictureArrived(); // (or gone: drawn either way)
+            if (!m_wallTex && !m_settings.wallpaper.empty()) {
+                if (FILE* f = std::fopen("sdmc:/config/CardsNX/wallpaper.log", "a")) {
+                    std::fprintf(f, "not shown: %dx%d bytes=%zu decoded=%d tries=%d why=%s gpu used=%llu budget=%llu\n",
+                                 px.w, px.h, px.rgba.size(), px.rgba.empty() ? 0 : 1, m_wallTries, nxui::Texture::s_why,
+                                 static_cast<unsigned long long>(app().gpu().imageMemoryUsed()),
+                                 static_cast<unsigned long long>(app().gpu().imageMemoryBudget()));
+                    std::fclose(f);
+                }
+                say("That picture couldn't be read.");
+            }
+            m_wallPx = {};
+        }
     }
     if (m_lockJob.valid() && m_lockJob.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
         Pixels px = m_lockJob.get();

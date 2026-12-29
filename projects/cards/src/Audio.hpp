@@ -46,6 +46,11 @@ private:
     void startTrack(size_t index);
     void loadWanted();
     size_t shuffled() const; // a random song, not the one playing (2+ songs)
+    void saveSpot() const;   // the song playing and how far in (sdmc:/config/CardsNX/music_pos.txt)
+    long m_resumeTrack = -1; // the first song to play: the one left last time,
+    float m_resumeAt = 0.f;  // from here (seconds)
+    float m_seekTo = 0.f;    // the song being read starts here
+    bool m_resumePaused = false, m_startPaused = false; // left paused: the resumed song starts paused
 
     bool m_open = false, m_sounds = true, m_music = true, m_shuffle = false, m_repeat = false;
     int m_volume = 60, m_soundVolume = 80;

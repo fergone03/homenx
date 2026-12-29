@@ -120,6 +120,7 @@ bool Texture::loadFromPixels(GpuDevice& gpu, Renderer& ren,
     if (w <= 0 || h <= 0 || w > kMaxSide || h > kMaxSide) {
         std::printf("[Texture] refusing %dx%d image\n", w, h);
         m_width = m_height = 0;
+        s_why = "size";
         return false;
     }
 
@@ -168,6 +169,7 @@ bool Texture::loadFromPixels(GpuDevice& gpu, Renderer& ren,
             m_valid = false;
             m_slot = -1;
             m_allocSize = 0;
+            s_why = "alloc";
             return false;
         }
         m_allocSize = needed;
@@ -178,6 +180,7 @@ bool Texture::loadFromPixels(GpuDevice& gpu, Renderer& ren,
     if (!gpu.uploadTexture(m_image, rgba, w * h * 4, w, h)) {
         m_slot = oldSlot;
         std::printf("[Texture] uploadTexture FAILED (%dx%d)\n", w, h);
+        s_why = "upload";
         // Half a texture is worse than none: it can still be bound and drawn.
         m_valid = false;
         return false;
@@ -193,6 +196,7 @@ bool Texture::loadFromPixels(GpuDevice& gpu, Renderer& ren,
         m_slot = ren.registerTexture(view);
         if (m_slot < 0) {
             std::printf("[Texture] registerTexture FAILED (%dx%d) — descriptor pool full\n", w, h);
+            s_why = "slot";
             // Half a texture is worse than none: it can still be bound and drawn.
             m_valid = false;
             return false;

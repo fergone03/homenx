@@ -865,6 +865,11 @@ bool AppletLauncher::rebootToHekate() {
     // Atmosphère's own port (not in libnx): command 65001 takes the payload.
     Handle port = 0;
     Result rc = svcConnectToNamedPort(&port, "bpc:ams");
+    if (R_FAILED(rc)) { // Atmosphère's reboot_to_payload: the port only connects with sm's session closed
+        smExit();
+        rc = svcConnectToNamedPort(&port, "bpc:ams");
+        smInitialize();
+    }
     if (R_SUCCEEDED(rc)) {
         Service bpcAms;
         serviceCreate(&bpcAms, port);

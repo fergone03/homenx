@@ -36,6 +36,8 @@ public:
     // even when idle (render tiers).
     static bool takeUploaded() { return s_uploaded.exchange(false, std::memory_order_relaxed); }
     static void noteUploaded() { s_uploaded.store(true, std::memory_order_relaxed); }
+    // Which step of the last failed loadFromPixels refused (for the callers' logs).
+    static inline const char* s_why = "";
 
     // Load from RGBA pixel data already in memory
     bool loadFromPixels(GpuDevice& gpu, Renderer& ren,

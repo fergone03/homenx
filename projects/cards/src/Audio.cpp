@@ -21,6 +21,9 @@ namespace cards {
 namespace {
 
 constexpr const char* kSounds = "sdmc:/switch/SwitchU/sounds/wiiu";
+// Oscar: CardsNX's own songs (HomeNX docked keeps the Wii U ones), and where the last one was left.
+constexpr const char* kOwnMusic = "sdmc:/config/CardsNX/music";
+constexpr const char* kSpotFile = "sdmc:/config/CardsNX/music_pos.txt";
 std::atomic<bool> g_trackEnded{false};
 
 void onTrackEnded() { g_trackEnded = true; } // SDL_mixer's thread: just a flag
@@ -251,9 +254,12 @@ void Audio::opened() {
         offTheScreensCore();
         Loaded l;
         std::error_code ec;
-        for (const auto& e : std::filesystem::directory_iterator(std::string(kSounds) + "/music", ec)) {
-            const std::string ext = e.path().extension().string();
-            if (ext == ".mp3" || ext == ".ogg" || ext == ".MP3" || ext == ".OGG") l.tracks.push_back(e.path().string());
+        for (const std::string dir : {std::string(kOwnMusic), std::string(kSounds) + "/music"}) {
+            for (const auto& e : std::filesystem::directory_iterator(dir, ec)) {
+                const std::string ext = e.path().extension().string();
+                if (ext == ".mp3" || ext == ".ogg" || ext == ".MP3" || ext == ".OGG") l.tracks.push_back(e.path().string());
+            }
+            if (!l.tracks.empty()) break;
         }
         std::sort(l.tracks.begin(), l.tracks.end());
         for (const std::string& t : l.tracks) {
@@ -269,9 +275,16 @@ void Audio::opened() {
     setMusic(m_music, m_volume); // (as HOME asked meanwhile)
 }
 
+// The song playing and how far in, for the next HOME (it starts afresh after every game).
+void Audio::saveSpot() const {
+    if (m_playing < 0 || m_playing >= static_cast<long>(m_tracks.size())) return;
+    std::ofstream(kSpotFile) << m_tracks[(size_t)m_playing] << '\n' << m_position << '\n' << (m_userPaused ? 1 : 0) << '\n';
+}
+
 void Audio::stop() {
     if (m_openJob.valid() && m_openJob.get()) m_open = true; // (it opened just now: closed below)
     if (!m_open) return;
+    saveSpot();
     if (m_infoJob.valid()) m_infoJob.wait();
     if (m_trackJob.valid()) m_trackJob.wait();
     Mix_HookMusicFinished(nullptr);
@@ -312,6 +325,7 @@ void Audio::startTrack(size_t index) {
     m_playing = static_cast<long>(index);
     m_track = index + 1;
     m_position = 0.f;
+    m_seekTo = 0.f;
     m_wantTrack = static_cast<long>(index);
     loadWanted();
 }
@@ -343,6 +357,19 @@ void Audio::update() {
         m_tracks = std::move(l.tracks);
         m_titles = std::move(l.titles);
         m_lengths = std::move(l.lengths);
+        std::ifstream spot(kSpotFile);
+        std::string path;
+        float at = 0.f;
+        int wasPaused = 0;
+        if (std::getline(spot, path) && spot >> at) {
+            spot >> wasPaused; // paused when HOME was left: stays paused (Oscar)
+            const auto it = std::find(m_tracks.begin(), m_tracks.end(), path);
+            if (it != m_tracks.end()) {
+                m_resumeTrack = static_cast<long>(it - m_tracks.begin());
+                m_resumeAt = std::max(0.f, at);
+                m_resumePaused = wasPaused != 0;
+            }
+        }
         for (auto& [name, bytes] : l.sounds)
             if (!bytes.empty())
                 if (SDL_RWops* rw = SDL_RWFromConstMem(bytes.data(), static_cast<int>(bytes.size())))
@@ -367,15 +394,24 @@ void Audio::update() {
             m_position = 0.f;
             if (m_current) {
                 Mix_VolumeMusic(MIX_MAX_VOLUME * m_volume / 100);
-                Mix_FadeInMusic(m_current, 1, 600);
-                if (m_sysPaused) Mix_PauseMusic();
+                if (m_seekTo > 0.f && Mix_FadeInMusicPos(m_current, 1, 600, m_seekTo) == 0) m_position = m_seekTo;
+                else Mix_FadeInMusic(m_current, 1, 600);
+                m_seekTo = 0.f;
+                if (m_startPaused) m_userPaused = true;
+                m_startPaused = false;
+                if (m_sysPaused || m_userPaused) Mix_PauseMusic();
             }
         }
         loadWanted(); // one asked for while this was read
     }
     if (!m_music || m_tracks.empty() || !g_trackEnded.exchange(false)) return;
     m_isPlaying = false;
-    if (m_repeat && m_playing >= 0) startTrack(static_cast<size_t>(m_playing));
+    if (m_resumeTrack >= 0) { // the first song: the one HOME left, from where it was
+        startTrack(static_cast<size_t>(m_resumeTrack));
+        m_seekTo = m_resumeAt;
+        m_startPaused = m_resumePaused;
+        m_resumeTrack = -1;
+    } else if (m_repeat && m_playing >= 0) startTrack(static_cast<size_t>(m_playing));
     else startTrack(m_shuffle && m_tracks.size() > 1 ? shuffled() : m_track);
 }
 
@@ -419,7 +455,10 @@ void Audio::play(const char* sound) {
 
 void Audio::fadeOut(int ms) {
     m_music = false; // the fade's end isn't a song ending: no next song during a launch (setMusic brings it back)
-    if (m_open && m_isPlaying) Mix_FadeOutMusic(ms);
+    if (m_open && m_isPlaying) {
+        saveSpot();
+        Mix_FadeOutMusic(ms);
+    }
 }
 
 bool Audio::paused() const {
