@@ -434,7 +434,7 @@ float quickInnerW() { return kQuickW - kQuickPad * 2.f; }
 // The player's buttons: prev, play / pause, next, repeat, shuffle, playlist.
 nxui::Vec2 quickPlayerButton(const nxui::Rect& p, int i) {
     const float step = quickInnerW() / kQPlayerButtons;
-    return {p.x + kQuickPad + step * (static_cast<float>(i) + 0.5f), p.y + kQPlayerY + 84.f};
+    return {p.x + kQuickPad + step * (static_cast<float>(i) + 0.5f), p.y + kQPlayerY + 90.f};
 }
 nxui::Rect quickPowerButton(const nxui::Rect& p, int i) {
     const float w = (quickInnerW() - 8.f * (kQPowerButtons - 1)) / kQPowerButtons;
@@ -10528,9 +10528,9 @@ void CardsActivity::drawQuick(nxui::Renderer& r) {
     std::string song = m_settings.music && !m_audio.trackName().empty() ? m_audio.trackName() : std::string("Not playing");
     if (spot) song = !m_sp.track.empty() ? m_sp.track : spotifySignedIn() ? "Nothing on Spotify" : "Play signs in to Spotify";
     const float ss = fitScale(m_fPill, song, w - 36.f, 0.8f);
-    textMid(r, m_fPill, fit(m_fPill, song, w - 36.f, ss), player.x + 18.f, player.y + 26.f, kWhite.withAlpha(a), ss);
+    textMid(r, m_fPill, fit(m_fPill, song, w - 36.f, ss), player.x + 18.f, player.y + 22.f, kWhite.withAlpha(a), ss);
     const std::string from = !spot ? tr("HOME music") : m_sp.artist.empty() ? std::string("Spotify") : "Spotify    " + m_sp.artist;
-    textMid(r, m_fBody, fit(m_fBody, from, w - 36.f, 0.9f), player.x + 18.f, player.y + 50.f, kMuted.withAlpha(0.8f * a), 0.9f);
+    textMid(r, m_fBody, fit(m_fBody, from, w - 36.f, 0.9f), player.x + 18.f, player.y + 45.f, kMuted.withAlpha(0.8f * a), 0.9f);
     const bool playing = spot ? m_sp.playing : m_settings.music && !m_audio.paused();
     const char* buttons[kQPlayerButtons] = {"prev", playing ? "pause" : "play", "next", "repeat", "shuffle", "playlist"};
     for (int i = 0; i < kQPlayerButtons; ++i) {
