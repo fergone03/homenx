@@ -415,7 +415,7 @@ void userPickerLayout(size_t count, nxui::Rect& box, float& cardW, float& cardH,
     cardH = cardW + 46.f;
     const float rowW = cardW * static_cast<float>(n) + gap * static_cast<float>(n - 1);
     const float w = std::max(340.f, rowW + kPadX * 2.f);
-    const float h = cardH + 98.f;
+    const float h = cardH + 108.f;
     // Abajo, sobre el pan y la vela: en el fondo de Frieren las caras quedan por encima.
     box = {std::clamp(610.f - w * 0.5f, 16.f, 1280.f - w - 16.f), 720.f - h - 16.f, w, h};
     x0 = box.x + (box.width - rowW) * 0.5f;
@@ -2394,7 +2394,7 @@ void CardsActivity::launchGame(const Game& g) {
                 row.picture = pic;
                 items.push_back(std::move(row));
             }
-            openMenu(trf("Who's playing {game}?", {g.name}), std::move(items));
+            openMenu(tr("Choose a user:"), std::move(items));
             m_menuUsers = true;
             m_menuSel = activeIdx;
             return;
@@ -10422,7 +10422,7 @@ void CardsActivity::drawPopup(nxui::Renderer& r) {
             const nxui::Rect card = scaled(rawCard, selected ? 1.04f * z : z);
             r.drawRoundedRect(card, nxui::Color(1.f, 1.f, 1.f, (selected ? 0.14f : 0.06f) * a), 20.f);
             r.drawRoundedRectOutline(card, selected ? accent(a) : nxui::Color(1.f, 1.f, 1.f, 0.12f * a), 20.f,
-                                     selected ? 3.5f : 1.5f);
+                                     selected ? 2.f : 1.5f);
             const float pad = 14.f * z;
             const float side = card.width - pad * 2.f;
             const nxui::Rect pic{card.x + pad, card.y + pad, side, side};

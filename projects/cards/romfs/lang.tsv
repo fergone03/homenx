@@ -97,7 +97,6 @@ Put the game card in to play {game}.	Inserta la tarjeta de juego para jugar a {g
 {game} is still downloading.	{game} aún se está descargando.	{game} ainda está sendo baixado.	{game} ещё загружается.	{game} est encore en téléchargement.	{game} wird noch heruntergeladen.	{game} è ancora in download.	{game}はまだダウンロード中です。	{game}仍在下载中。
 {game} can't start right now.	{game} no puede iniciarse ahora.	{game} não pode ser iniciado agora.	{game} сейчас не может запуститься.	{game} ne peut pas démarrer pour l'instant.	{game} kann gerade nicht starten.	{game} non può avviarsi ora.	{game}は今は起動できません。	{game}现在无法启动。
 Cancel	Cancelar	Cancelar	Отмена	Annuler	Abbrechen	Annulla	キャンセル	取消
-Who's playing {game}?	¿Quién juega a {game}?	Quem vai jogar {game}?	Кто играет в {game}?	Qui joue à {game} ?	Wer spielt {game}?	Chi gioca a {game}?	{game}を遊ぶのは誰？	谁来玩{game}？
 the game that's open	el juego abierto	o jogo aberto	открытую игру	le jeu ouvert	das geöffnete Spiel	il gioco aperto	起動中のゲーム	已打开的游戏
 Close {game}?	¿Cerrar {game}?	Fechar {game}?	Закрыть {game}?	Fermer {game} ?	{game} schließen?	Chiudere {game}?	{game}を終了しますか？	要关闭{game}吗？
 Close it and start {game}	Cerrarlo e iniciar {game}	Fechar e iniciar {game}	Закрыть и запустить {game}	Le fermer et lancer {game}	Schließen und {game} starten	Chiudilo e avvia {game}	終了して{game}を起動	关闭并启动{game}
@@ -799,3 +798,4 @@ Lock screen, HOME, Settings and users from one set. Random: a set each time you 
 Standby after	Suspender tras	Suspender após	Сон через	Veille après	Standby nach	Standby dopo	スリープまで	休眠时间
 {n} s	{n} s	{n} s	{n} с	{n} s	{n} s	{n} s	{n} 秒	{n} 秒
 Seconds on the lock screen without touching anything before the console sleeps	Segundos en la pantalla de bloqueo sin tocar nada antes de que la consola se suspenda	Segundos na tela de bloqueio sem tocar em nada antes de o console suspender	Секунды на экране блокировки без действий до перехода консоли в сон	Secondes sur l'écran de verrouillage sans rien toucher avant la mise en veille	Sekunden auf dem Sperrbildschirm ohne Eingabe, bevor die Konsole in den Standby geht	Secondi nella schermata di blocco senza toccare nulla prima dello standby	ロック画面で何も操作しない秒数。過ぎるとスリープ	在锁屏上无操作多少秒后主机休眠
+Choose a user:	Elige usuario:	Escolha um usuário:	Выберите пользователя:	Choisissez un utilisateur :	Benutzer wählen:	Scegli un utente:	ユーザーを選択：	选择用户：
