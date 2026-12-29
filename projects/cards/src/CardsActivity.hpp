@@ -484,6 +484,10 @@ private:
     void openSettings(int section = 0);
     void closeSheetAnimated(); // Settings fades out instead of vanishing
     bool m_sheetClosing = false;
+    void closeUsersAnimated(std::function<void()> then); // "Who's playing" fades out, then runs the choice
+    void finishUsersClose();
+    bool m_menuClosing = false;
+    std::function<void()> m_menuAfterClose;
     // Cards hidden with + (nothing is deleted); Settings > Home > Hidden cards brings them back.
     void hideCard(const Game& g);
     void openHiddenCards();

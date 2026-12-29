@@ -409,16 +409,17 @@ size_t popupTop(size_t rows, int chosen) {
 
 void userPickerLayout(size_t count, nxui::Rect& box, float& cardW, float& cardH, float& gap, float& x0, float& cardY) {
     const size_t n = std::clamp<size_t>(count, 1, 8);
-    gap = 18.f;
-    constexpr float kPadX = 28.f;
-    cardW = n <= 4 ? 156.f : std::max(110.f, (1080.f - kPadX * 2.f - gap * static_cast<float>(n - 1)) / static_cast<float>(n));
+    gap = 14.f;
+    constexpr float kPadX = 16.f;
+    cardW = n <= 4 ? 136.f : std::max(110.f, (1080.f - kPadX * 2.f - gap * static_cast<float>(n - 1)) / static_cast<float>(n));
     cardH = cardW + 46.f;
     const float rowW = cardW * static_cast<float>(n) + gap * static_cast<float>(n - 1);
-    const float w = std::max(460.f, rowW + kPadX * 2.f);
-    const float h = cardH + 128.f;
-    box = {(1280.f - w) * 0.5f, (720.f - h) * 0.5f, w, h};
+    const float w = std::max(340.f, rowW + kPadX * 2.f);
+    const float h = cardH + 98.f;
+    // Abajo, sobre el pan y la vela: en el fondo de Frieren las caras quedan por encima.
+    box = {std::clamp(610.f - w * 0.5f, 16.f, 1280.f - w - 16.f), 720.f - h - 16.f, w, h};
     x0 = box.x + (box.width - rowW) * 0.5f;
-    cardY = box.y + 68.f;
+    cardY = box.y + 54.f;
 }
 
 // Quick Settings: the panel on the right and where its parts sit in it.
@@ -3061,6 +3062,8 @@ bool CardsActivity::closeEverything() {
     if (m_moving) finishMove(false);
     m_menu.clear();
     m_menuUsers = false;
+    m_menuClosing = false;
+    m_menuAfterClose = nullptr;
     m_menuBack = nullptr;
     m_notifOpen = false;
     m_sheetOpen = false;
@@ -3872,6 +3875,8 @@ void CardsActivity::openMenu(std::string title, std::vector<MenuItem> items) {
     m_menu = std::move(items);
     m_menuSel = 0;
     m_menuUsers = false;
+    m_menuClosing = false;
+    m_menuAfterClose = nullptr;
     m_menuBack = nullptr;
     m_menuIn = m_settings.motion ? 0.f : 1.f;
     m_audio.play("show_modal");
@@ -5969,6 +5974,21 @@ void CardsActivity::openUsers() {
     openMenu("Who's playing?", std::move(items));
 }
 
+void CardsActivity::closeUsersAnimated(std::function<void()> then) {
+    m_menuAfterClose = std::move(then);
+    if (m_settings.motion) m_menuClosing = true;
+    else finishUsersClose();
+}
+
+void CardsActivity::finishUsersClose() {
+    auto then = std::move(m_menuAfterClose);
+    m_menuAfterClose = nullptr;
+    m_menuClosing = false;
+    m_menu.clear();
+    m_menuUsers = false;
+    if (then) then();
+}
+
 void CardsActivity::closeSheetAnimated() {
     if (m_settings.motion) m_sheetClosing = true;
     else m_sheetOpen = false;
@@ -7932,6 +7952,7 @@ void CardsActivity::keepTextCachesSmall() {
 bool CardsActivity::updatePopup() {
     if (m_menu.empty()) return false;
     if (m_menuUsers) {
+        if (m_menuClosing) return true; // no input while it fades out
         auto& in = app().input();
         using B = nxui::Button;
         const int n = static_cast<int>(m_menu.size());
@@ -7946,16 +7967,10 @@ bool CardsActivity::updatePopup() {
         }
         if (in.isDown(B::B)) {
             m_audio.play("hide_modal");
-            m_menu.clear();
-            m_menuUsers = false;
+            closeUsersAnimated(nullptr);
             return true;
         }
-        if (in.isDown(B::A)) {
-            auto run = m_menu[static_cast<size_t>(m_menuSel)].run;
-            m_menu.clear();
-            m_menuUsers = false;
-            if (run) run();
-        }
+        if (in.isDown(B::A)) closeUsersAnimated(m_menu[static_cast<size_t>(m_menuSel)].run);
         return true;
     }
     if (m_menuBack && app().input().isDown(nxui::Button::B)) {
@@ -8188,13 +8203,13 @@ bool CardsActivity::handleTouch() {
     if (!m_menu.empty()) {
         if (!in.touchUp()) return in.isTouching();
         if (m_menuUsers) {
+            if (m_menuClosing) return true;
             nxui::Rect box;
             float cardW, cardH, gap, x0, cardY;
             userPickerLayout(m_menu.size(), box, cardW, cardH, gap, x0, cardY);
             if (!box.contains(x, y)) {
-                m_menu.clear();
-                m_menuUsers = false;
                 m_audio.play("hide_modal");
+                closeUsersAnimated(nullptr);
                 return true;
             }
             const size_t n = std::min<size_t>(m_menu.size(), 8);
@@ -8202,10 +8217,7 @@ bool CardsActivity::handleTouch() {
                 const nxui::Rect card{x0 + static_cast<float>(i) * (cardW + gap), cardY, cardW, cardH};
                 if (card.contains(x, y)) {
                     m_menuSel = static_cast<int>(i);
-                    auto run = m_menu[i].run;
-                    m_menu.clear();
-                    m_menuUsers = false;
-                    if (run) run();
+                    closeUsersAnimated(m_menu[i].run);
                     return true;
                 }
             }
@@ -8619,7 +8631,10 @@ void CardsActivity::onUpdate(float dt) {
     step(m_pageIn, 0.38f);
     step(m_detailIn, 0.25f);
     step(m_sheen, 0.8f);
-    step(m_menuIn, 0.2f);
+    if (m_menuClosing) { // closing: the opening played backwards, then what was chosen
+        m_menuIn = motion ? std::max(0.f, m_menuIn - std::min(dt, 1.f / 30.f) / 0.2f) : 0.f;
+        if (m_menuIn <= 0.f) finishUsersClose();
+    } else step(m_menuIn, 0.2f);
     step(m_taskIn, 0.2f);
     step(m_logIn, 0.2f);
     step(m_pressT, 0.22f);
