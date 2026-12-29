@@ -203,6 +203,7 @@
       "manual_time_button": "Change",
       "manual_time_guide": "Format: YYYY-MM-DD HH:MM",
       "manual_time_popup_hint": "Left/right selects a field. Up/down changes its value.",
+      "manual_time_ok": "OK",
       "manual_time_footer": "A Confirm   ·   B Cancel",
       "manual_time_saved": "Date and time updated.",
       "manual_time_invalid": "Enter a valid date using YYYY-MM-DD HH:MM.",

@@ -36,6 +36,11 @@ static int dateTimeDaysInMonth(int year, int month) {
     return days[month - 1] + ((month == 2 && dateTimeLeapYear(year)) ? 1 : 0);
 }
 
+// Como en la Switch: DD / MM / AAAA  HH : MM y el boton Aceptar al final.
+// Posicion en pantalla -> campo de m_dateTime (0 ano, 1 mes, 2 dia, 3 hora, 4 minuto).
+static constexpr int kDateTimeOrder[5] = {2, 1, 0, 3, 4};
+static constexpr int kDateTimeOk = 5;
+
 } // namespace
 
 
@@ -307,7 +312,7 @@ void OverlayDialog::buildDateTimeEditor() {
     m_messageLabel.reset();
     m_buttonRow.reset();
 
-    m_panelW = 760.f;
+    m_panelW = 880.f;
     m_panelH = 300.f;
     setAxis(nxui::Axis::COLUMN);
     setRect(panelRect());
@@ -376,10 +381,14 @@ void OverlayDialog::currentAccessibilityParts(std::string& context,
         };
         const int values[5] = {m_dateTime.year, m_dateTime.month, m_dateTime.day,
                                m_dateTime.hour, m_dateTime.minute};
-        summary = labels[m_dateTimeField] + " " +
-                  std::to_string(values[m_dateTimeField]);
+        if (m_dateTimeField == kDateTimeOk) {
+            summary = i18n.tr("settings.system.manual_time_ok", "OK");
+        } else {
+            const int f = kDateTimeOrder[m_dateTimeField];
+            summary = labels[f] + " " + std::to_string(values[f]);
+        }
         if (m_accessibilitySpeakPosition)
-            position = std::to_string(m_dateTimeField + 1) + " " + i18n.tr("accessibility.context.of", "of") + " 5";
+            position = std::to_string(m_dateTimeField + 1) + " " + i18n.tr("accessibility.context.of", "of") + " 6";
         if (m_accessibilitySpeakHints)
             summary += ". " + i18n.tr(
                 "settings.system.manual_time_popup_hint",
@@ -650,7 +659,9 @@ void OverlayDialog::setupDateTimeActions() {
     addDirectionAction(nxui::FocusDirection::DOWN,
                        [this]() { adjustDateTimeField(-1); });
     addAction(static_cast<uint64_t>(nxui::Button::A), [this]() {
-        if (m_active && !m_animatingOut) saveDateTime();
+        if (!m_active || m_animatingOut) return;
+        if (m_dateTimeField == kDateTimeOk) saveDateTime();
+        else moveDateTimeField(1);
     });
     addAction(static_cast<uint64_t>(nxui::Button::B), [this]() {
         if (m_active && !m_animatingOut) cancel();
@@ -659,21 +670,21 @@ void OverlayDialog::setupDateTimeActions() {
 
 void OverlayDialog::moveDateTimeField(int direction) {
     if (!m_active || m_animatingOut || direction == 0) return;
-    m_dateTimeField = (m_dateTimeField + (direction > 0 ? 1 : 4)) % 5;
+    m_dateTimeField = (m_dateTimeField + (direction > 0 ? 1 : 5)) % 6;
     syncDateTimeCursor();
     if (m_navSfxCb) m_navSfxCb();
     announceCurrentSelection(true, false);
 }
 
 void OverlayDialog::adjustDateTimeField(int direction) {
-    if (!m_active || m_animatingOut || direction == 0) return;
+    if (!m_active || m_animatingOut || direction == 0 || m_dateTimeField == kDateTimeOk) return;
     const auto wrap = [direction](int value, int minimum, int maximum) {
         value += direction > 0 ? 1 : -1;
         if (value > maximum) value = minimum;
         if (value < minimum) value = maximum;
         return value;
     };
-    switch (m_dateTimeField) {
+    switch (kDateTimeOrder[m_dateTimeField]) {
         case 0: m_dateTime.year = wrap(m_dateTime.year, 2000, 2099); break;
         case 1: m_dateTime.month = wrap(m_dateTime.month, 1, 12); break;
         case 2:
@@ -732,7 +743,7 @@ void OverlayDialog::handleTouch(nxui::Input& input) {
             if (m_ignoreInitialTouchRelease)
                 m_ignoreInitialTouchRelease = false;
             m_touchHitButton = -1;
-            for (int i = 0; i < 5; ++i) {
+            for (int i = 0; i < 6; ++i) {
                 if (dateTimeFieldRect(i).expanded(10.f).contains(
                         input.touchX(), input.touchY())) {
                     m_touchHitButton = i;
@@ -749,7 +760,10 @@ void OverlayDialog::handleTouch(nxui::Input& input) {
             const float dx = std::abs(input.touchDeltaX());
             const float dy = std::abs(input.touchDeltaY());
             if (dx < 20.f && dy < 20.f) {
-                if (m_touchHitButton >= 0) {
+                if (m_touchHitButton == kDateTimeOk) {
+                    m_dateTimeField = kDateTimeOk;
+                    saveDateTime();
+                } else if (m_touchHitButton >= 0) {
                     m_dateTimeField = m_touchHitButton;
                     syncDateTimeCursor();
                     if (m_navSfxCb) m_navSfxCb();
@@ -1008,16 +1022,18 @@ nxui::Rect OverlayDialog::userAvatarRect(int index) const {
 }
 
 nxui::Rect OverlayDialog::dateTimeFieldRect(int index) const {
-    if (index < 0 || index >= 5) return {};
+    if (index < 0 || index > kDateTimeOk) return {};
     const nxui::Rect panel = scaledRect(panelRect(), m_panelScale.value());
     const float sc = m_panelScale.value();
-    static constexpr float widths[5] = {132.f, 86.f, 86.f, 86.f, 86.f};
-    constexpr float gap = 20.f;
-    float totalWidth = gap * 4.f;
+    // dia, mes, ano, hora, minuto, Aceptar; los huecos dejan sitio a "/" y ":"
+    static constexpr float widths[6] = {86.f, 86.f, 132.f, 86.f, 86.f, 150.f};
+    static constexpr float gaps[5] = {36.f, 36.f, 64.f, 36.f, 48.f};
+    float totalWidth = 0.f;
     for (float width : widths) totalWidth += width;
+    for (float gap : gaps) totalWidth += gap;
     float x = panel.x + (panel.width - totalWidth * sc) * 0.5f;
     for (int i = 0; i < index; ++i)
-        x += (widths[i] + gap) * sc;
+        x += (widths[i] + gaps[i]) * sc;
     return {x, panel.y + 112.f * sc, widths[index] * sc, 72.f * sc};
 }
 
@@ -1050,23 +1066,18 @@ void OverlayDialog::renderDateTimeContent(nxui::Renderer& ren, float alpha) {
             bodyFont, secondary.withAlpha(contentAlpha), hintScale);
     }
 
-    const std::string labels[5] = {
-        i18n.tr("settings.system.year", "Year"),
-        i18n.tr("settings.system.month", "Month"),
-        i18n.tr("settings.system.day", "Day"),
-        i18n.tr("settings.system.hour", "Hour"),
-        i18n.tr("settings.system.minute", "Minute"),
-    };
     char values[5][8]{};
-    std::snprintf(values[0], sizeof(values[0]), "%04d", m_dateTime.year);
+    std::snprintf(values[0], sizeof(values[0]), "%02d", m_dateTime.day);
     std::snprintf(values[1], sizeof(values[1]), "%02d", m_dateTime.month);
-    std::snprintf(values[2], sizeof(values[2]), "%02d", m_dateTime.day);
+    std::snprintf(values[2], sizeof(values[2]), "%04d", m_dateTime.year);
     std::snprintf(values[3], sizeof(values[3]), "%02d", m_dateTime.hour);
     std::snprintf(values[4], sizeof(values[4]), "%02d", m_dateTime.minute);
+    const std::string okText = i18n.tr("settings.system.manual_time_ok", "OK");
 
-    for (int i = 0; i < 5; ++i) {
+    for (int i = 0; i <= kDateTimeOk; ++i) {
         const nxui::Rect field = dateTimeFieldRect(i);
         const bool selected = i == m_dateTimeField;
+        const bool ok = i == kDateTimeOk;
         const nxui::Color base = m_theme
             ? m_theme->panelBase.withAlpha(selected ? 0.98f : 0.88f)
             : nxui::Color(0.15f, 0.17f, 0.23f, selected ? 0.98f : 0.88f);
@@ -1075,23 +1086,28 @@ void OverlayDialog::renderDateTimeContent(nxui::Renderer& ren, float alpha) {
         ren.drawFrostedInset(field, base, border.withAlpha(selected ? 0.72f : 0.28f),
                             primary.withAlpha(selected ? 0.14f : 0.06f),
                             17.f * sc, contentAlpha);
-        if (bodyFont) {
-            const nxui::Vec2 labelSize = bodyFont->measure(labels[i]);
-            const float labelScale = 0.60f * sc;
-            ren.drawText(labels[i],
-                {field.x + (field.width - labelSize.x * labelScale) * 0.5f,
-                 field.y - 23.f * sc}, bodyFont,
-                secondary.withAlpha(contentAlpha), labelScale);
-        }
+        const std::string& text = ok ? okText : std::string(values[i]);
         if (m_font) {
-            const nxui::Vec2 valueSize = m_font->measure(values[i]);
-            const float valueScale = 1.05f * sc;
-            ren.drawText(values[i],
+            const nxui::Vec2 valueSize = m_font->measure(text);
+            const float valueScale = (ok ? 0.80f : 1.05f) * sc;
+            ren.drawText(text,
                 {field.x + (field.width - valueSize.x * valueScale) * 0.5f,
                  field.y + (field.height - valueSize.y * valueScale) * 0.5f},
                 m_font, primary.withAlpha(contentAlpha), valueScale);
         }
-        if (selected) {
+        // separadores entre campos: "/" en la fecha y ":" en la hora
+        if (m_font && (i == 0 || i == 1 || i == 3)) {
+            const nxui::Rect next = dateTimeFieldRect(i + 1);
+            const char* sep = i == 3 ? ":" : "/";
+            const nxui::Vec2 sepSize = m_font->measure(sep);
+            const float sepScale = 1.05f * sc;
+            const float gapCenter = (field.x + field.width + next.x) * 0.5f;
+            ren.drawText(sep,
+                {gapCenter - sepSize.x * sepScale * 0.5f,
+                 field.y + (field.height - sepSize.y * sepScale) * 0.5f},
+                m_font, secondary.withAlpha(contentAlpha), sepScale);
+        }
+        if (selected && !ok) {
             const nxui::Vec2 center{field.x + field.width * 0.5f, field.y};
             ren.drawTriangle({center.x, center.y - 15.f * sc},
                              {center.x - 6.f * sc, center.y - 7.f * sc},
