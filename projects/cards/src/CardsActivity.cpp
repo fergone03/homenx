@@ -6162,16 +6162,6 @@ void CardsActivity::buildSettings() {
         std::getline(std::ifstream("sdmc:/config/SwitchU/resolution.txt"), want);
         m_tv1080 = want.rfind("1080", 0) == 0;
     }
-    look.rows.push_back(choice("TV resolution", [this]() { return std::string(m_tv1080 ? "1080p" : "720p"); },
-        [this](int) {
-            m_tv1080 = !m_tv1080;
-            std::error_code ec;
-            if (m_tv1080) std::ofstream("sdmc:/config/SwitchU/resolution.txt") << "1080";
-            else std::filesystem::remove("sdmc:/config/SwitchU/resolution.txt", ec);
-            nxui::Application::notifyResolutionChanged();
-            say(m_tv1080 ? "1080p on the TV (handheld stays 720p)."
-                         : "720p on the TV.");
-        }, "Sharper on a TV; 720p is lighter for the console"));
 #endif
     m_sheet.push_back(std::move(look));
 
@@ -6530,14 +6520,6 @@ void CardsActivity::buildSettings() {
             if (setDarkTheme(!m_darkTheme)) m_darkTheme = !m_darkTheme;
             else say("That didn't change.");
         }, "Nintendo's screens: the keyboard, the eShop, the Album and the rest"));
-    static const char* const kTvResolutions[] = {"Automatic", "1080p", "720p", "480p"};
-    m_tvResolution = tvResolution();
-    console.rows.push_back(choice("Console's TV output", [this]() { return std::string(kTvResolutions[m_tvResolution]); },
-        [this](int d) {
-            const int next = (m_tvResolution + d + 4) % 4;
-            if (setTvResolution(next)) m_tvResolution = next;
-            else say("That didn't change.");
-        }, "For games too (HOME's own: Look > TV resolution). Takes effect after a restart"));
     static const char* const kHandheldSleep[] = {"1 minute", "3 minutes", "5 minutes", "10 minutes", "30 minutes", "Never"};
     static const char* const kTvSleep[] = {"1 hour", "2 hours", "3 hours", "6 hours", "12 hours", "Never"};
     console.rows.push_back(choice("Sleep in handheld", [this]() { return std::string(kHandheldSleep[m_console.handheldSleep]); },
@@ -6714,7 +6696,7 @@ void CardsActivity::buildSettings() {
     // (two for a group whose first row only HOME or only the homebrew version has).
     static const std::pair<const char*, const char*> kGroups[] = {
         {"Page order", "Pages"}, {"Ask who's playing", "Software"}, {"Look for new software", "Software"},
-        {"Highlight colour", "Style"}, {"Game card inserted", "Game cards"}, {"Background", "Wallpaper"}, {"Clock", "Top bar"}, {"TV resolution", "TV"},
+        {"Highlight colour", "Style"}, {"Game card inserted", "Game cards"}, {"Background", "Wallpaper"}, {"Clock", "Top bar"},
         {"Password", "Security"}, {"Picture", "Wallpaper"}, {"Show the playing game", "Playing game"},
         {"Music", "Background music"}, {"Sounds", "Menu sounds"},
         {"Wi-Fi", "Connection"}, {"Friend code", "Friends"},
